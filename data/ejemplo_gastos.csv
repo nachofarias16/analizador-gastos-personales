@@ -1,0 +1,11 @@
+fecha,categoria,medio_pago,monto,descripcion
+2026-11-02,Supermercado,Débito Banco Galicia,48500.00,Compra semanal de almacén
+2026-11-03,Transporte,Mercado Pago,3200.00,Carga SUBE
+2026-11-04,Café y kiosco,Mercado Pago,5800.00,Café con leche y medialunas
+2026-11-06,Delivery,Mercado Pago,18900.00,Empanadas cena
+2026-11-07,Salidas y restaurantes,Crédito Visa,42000.00,Cena con amigos
+2026-11-10,Salud y farmacia,Débito Banco Galicia,23400.00,Medicamentos farmacia
+2026-11-12,Supermercado,MODO,53200.00,Verdulería y lácteos
+2026-11-14,Café y kiosco,Efectivo,4500.00,Agua y alfajor
+2026-11-16,Transporte,Mercado Pago,3500.00,Viaje urbano
+2026-11-19,Delivery,Mercado Pago,21500.00,Hamburguesas
