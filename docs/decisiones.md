@@ -88,3 +88,17 @@ Este documento registra las decisiones técnicas relevantes del proyecto, las al
   4. Explicar conceptos clave en lenguaje cotidiano mediante términos interactivos en contexto (por ejemplo, pulsar sobre *"gasto hormiga"* dentro de la pregunta) y formateo de miles en tiempo real al escribir montos.
 - **Consecuencias:** La capa analítica en PostgreSQL mantiene exactamente el mismo rigor técnico, mientras que la interfaz resulta comprensible y accionable para cualquier usuario final.
 
+---
+
+## ADR-008: Compromisos fijos recurrentes con estimación automática por historial e IPC
+
+- **Estado:** Aceptada
+- **Contexto:** Al iniciar la aplicación por primera vez, un usuario todavía no tiene gastos esporádicos cargados pero sí conoce sus gastos fijos mensuales (alquiler, expensas, luz, gas, agua, internet, gimnasio, suscripciones, cuota escolar). Además, volver a preguntar todos los meses cuánto va a costar cada servicio genera fricción innecesaria.
+- **Decisión:**
+  1. Incorporar la tabla `gastos_fijos_recurrentes` (con baja lógica `activo` e índice parcial `WHERE activo = TRUE`) vinculada por clave foránea a `usuarios`, `categorias` y `medios_pago`.
+  2. Agregar un paso guiado en el onboarding para declarar los compromisos fijos iniciales sin duplicar categorías existentes.
+  3. Resolver la estimación mensual en SQL ([queries/10_fijos_recurrentes_estimados.sql](../queries/10_fijos_recurrentes_estimados.sql)): si el rubro ya tiene pagos en el mes en curso usa el monto real pagado; si aún está pendiente, toma el último mes real pagado ajustado por la variación más reciente del IPC (`HISTORIAL_REAL`), y solo recurre al `monto_estimado` inicial (`DECLARADO_INICIAL`) cuando todavía no existe historial.
+  4. Integrar el total de fijos pendientes estimados tanto en [queries/07_proyeccion_fin_de_mes.sql](../queries/07_proyeccion_fin_de_mes.sql) como en el cálculo de plata disponible en el inicio.
+- **Consecuencias:** Desde el día 1 de uso la aplicación descuenta compromisos fijos del saldo disponible, y a medida que se registran pagos reales las estimaciones se autoajustan a la inflación sin intervención manual.
+
+

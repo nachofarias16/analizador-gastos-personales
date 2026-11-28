@@ -21,7 +21,8 @@ Cada script define una CTE `params` que lee variables de sesión mediante `curre
 | 06 | [06_fijos_vs_variables.sql](../queries/06_fijos_vs_variables.sql) | RF-12 | Agregaciones condicionales con `FILTER (WHERE ...)`, `FULL OUTER JOIN` |
 | 07 | [07_proyeccion_fin_de_mes.sql](../queries/07_proyeccion_fin_de_mes.sql) | RF-13 | Suma acumulada con ventana, separación fijos/variables, alertas por margen |
 | 08 | [08_gastos_anomalos.sql](../queries/08_gastos_anomalos.sql) | RF-14 | `AVG() OVER`, `STDDEV_SAMP() OVER`, cálculo de z-score con muestra mínima |
-| 09 | [09_alertas_presupuesto.sql](../queries/09_alertas_presupuesto.sql) | RF-15 | Cruce mensual de presupuestos vs. gastos, umbrales 80% y 100% |
+| 09 | [09_alertas_presupuesto.sql](../queries/09_alertas_presupuesto.sql) | RF-15 | Agregación mensual y clasificación por umbrales |
+| 10 | [10_fijos_recurrentes_estimados.sql](../queries/10_fijos_recurrentes_estimados.sql) | v2 / ADR-008 | `ROW_NUMBER`, `FILTER`, ajuste por variación de IPC, origen de estimación |
 
 ## Criterios analíticos destacados
 
