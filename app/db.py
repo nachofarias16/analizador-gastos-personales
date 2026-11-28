@@ -17,10 +17,20 @@ _conn_lock = threading.RLock()
 _shared_conn: psycopg.Connection | None = None
 
 
+def _secrets_file_exists() -> bool:
+    candidates = [
+        Path.home() / ".streamlit" / "secrets.toml",
+        BASE_DIR / ".streamlit" / "secrets.toml",
+    ]
+    return any(p.is_file() for p in candidates)
+
+
 def _get_secret(key: str) -> str | None:
     env_val = os.getenv(key)
     if env_val:
         return env_val
+    if not _secrets_file_exists():
+        return None
     try:
         import streamlit as st
 
