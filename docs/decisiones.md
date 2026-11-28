@@ -101,4 +101,17 @@ Este documento registra las decisiones técnicas relevantes del proyecto, las al
   4. Integrar el total de fijos pendientes estimados tanto en [queries/07_proyeccion_fin_de_mes.sql](../queries/07_proyeccion_fin_de_mes.sql) como en el cálculo de plata disponible en el inicio.
 - **Consecuencias:** Desde el día 1 de uso la aplicación descuenta compromisos fijos del saldo disponible, y a medida que se registran pagos reales las estimaciones se autoajustan a la inflación sin intervención manual.
 
+---
+
+## ADR-009: Reutilización de conexión PostgreSQL y caché de lectura en despliegue en la nube
+
+- **Estado:** Aceptada
+- **Contexto:** En ejecución local con Docker Compose, abrir una conexión TCP nueva por consulta cuesta menos de 1 ms. Al desplegar la aplicación en Streamlit Community Cloud conectada a Neon PostgreSQL (AWS US-East), cada consulta disparaba un handshake TCP + TLS remoto (~300 ms), y cada interacción de Streamlit volvía a ejecutar entre 8 y 11 consultas en serie, generando demoras de varios segundos entre pantallas.
+- **Decisión:**
+  1. Reutilizar una conexión compartida protegida con `threading.RLock` y reconexión automática ante cortes por inactividad de Neon (`OperationalError` / `InterfaceError`).
+  2. Cachear las consultas de lectura con `@st.cache_data(ttl=120)` en `app/repository.py` e invalidar la caché de forma explícita (`clear_read_cache()`) en cada operación de escritura (alta de gasto, ingreso, perfil, IPC, presupuesto o gasto fijo).
+  3. Definir rangos de versiones modernos en `requirements.txt` para instalar *wheels* precompilados en Streamlit Cloud sin compilar dependencias desde fuente.
+- **Consecuencias:** La navegación entre pantallas, pasos del onboarding y pestañas se vuelve prácticamente instantánea en la nube, manteniendo consistencia inmediata tras cada escritura.
+
+
 

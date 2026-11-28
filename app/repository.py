@@ -1,10 +1,12 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
 import pandas as pd
+import streamlit as st
 
-from app.db import execute_write, fetch_df, get_connection, run_query_file
+from app.db import clear_read_cache, execute_write, fetch_df, get_connection, run_query_file
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_usuarios() -> pd.DataFrame:
     return fetch_df(
         "SELECT id, nombre, email, moneda_base, horas_semanales, hormiga_pct_tope FROM usuarios ORDER BY id"
@@ -99,9 +101,11 @@ def create_usuario_con_onboarding(
                         ),
                     )
         conn.commit()
+    clear_read_cache()
     return nuevo_id
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_fijos_recurrentes_mes(usuario_id: int, mes_analisis: date | None = None) -> pd.DataFrame:
     return run_query_file(
         "10_fijos_recurrentes_estimados.sql",
@@ -109,6 +113,7 @@ def get_fijos_recurrentes_mes(usuario_id: int, mes_analisis: date | None = None)
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_todos_fijos_recurrentes(usuario_id: int) -> pd.DataFrame:
     return fetch_df(
         """
@@ -172,6 +177,7 @@ def update_preferencias_usuario(usuario_id: int, horas_semanales: float, hormiga
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_ultimo_ingreso_mensual(usuario_id: int) -> float:
     df = fetch_df(
         """
@@ -189,6 +195,7 @@ def get_ultimo_ingreso_mensual(usuario_id: int) -> float:
     return float(df.loc[0, "ingreso_mes"])
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
     where = "WHERE activa = TRUE" if solo_activas else ""
     return fetch_df(
@@ -196,6 +203,7 @@ def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_medios_pago(solo_activos: bool = True) -> pd.DataFrame:
     where = "WHERE activo = TRUE" if solo_activos else ""
     return fetch_df(
@@ -203,6 +211,7 @@ def get_medios_pago(solo_activos: bool = True) -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_ipc_mensual() -> pd.DataFrame:
     return fetch_df(
         """
@@ -217,6 +226,7 @@ def get_ipc_mensual() -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_rango_fechas_usuario(usuario_id: int) -> tuple[date, date]:
     df = fetch_df(
         "SELECT MIN(fecha) AS min_f, MAX(fecha) AS max_f FROM gastos WHERE usuario_id = %s",
@@ -228,6 +238,7 @@ def get_rango_fechas_usuario(usuario_id: int) -> tuple[date, date]:
     return df.loc[0, "min_f"], df.loc[0, "max_f"]
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_meses_disponibles(usuario_id: int) -> list[date]:
     df = fetch_df(
         """
@@ -241,6 +252,7 @@ def get_meses_disponibles(usuario_id: int) -> list[date]:
     return list(df["mes"])
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_gasto_real_vs_nominal(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     return run_query_file(
         "01_gasto_real_vs_nominal.sql",
@@ -248,6 +260,7 @@ def get_gasto_real_vs_nominal(usuario_id: int, fecha_desde: date, fecha_hasta: d
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_costo_horas_trabajo(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     return run_query_file(
         "02_costo_horas_trabajo.sql",
@@ -255,6 +268,7 @@ def get_costo_horas_trabajo(usuario_id: int, fecha_desde: date, fecha_hasta: dat
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_gasto_hormiga(
     usuario_id: int,
     fecha_desde: date,
@@ -274,6 +288,7 @@ def get_gasto_hormiga(
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_estacionalidad(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     return run_query_file(
         "04_dia_semana_y_momento_mes.sql",
@@ -281,6 +296,7 @@ def get_estacionalidad(usuario_id: int, fecha_desde: date, fecha_hasta: date) ->
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_rachas(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     return run_query_file(
         "05_racha_sin_prescindibles.sql",
@@ -288,6 +304,7 @@ def get_rachas(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.Data
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_fijos_vs_variables(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
     return run_query_file(
         "06_fijos_vs_variables.sql",
@@ -295,6 +312,7 @@ def get_fijos_vs_variables(usuario_id: int, fecha_desde: date, fecha_hasta: date
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_proyeccion_fin_de_mes(usuario_id: int, mes_analisis: date | None = None) -> pd.DataFrame:
     return run_query_file(
         "07_proyeccion_fin_de_mes.sql",
@@ -302,6 +320,7 @@ def get_proyeccion_fin_de_mes(usuario_id: int, mes_analisis: date | None = None)
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_gastos_anomalos(
     usuario_id: int,
     fecha_desde: date,
@@ -319,6 +338,7 @@ def get_gastos_anomalos(
     )
 
 
+@st.cache_data(ttl=120, show_spinner=False)
 def get_alertas_presupuesto(usuario_id: int, mes: date) -> pd.DataFrame:
     return run_query_file(
         "09_alertas_presupuesto.sql",
@@ -466,5 +486,6 @@ def importar_gastos_csv(usuario_id: int, df_csv: pd.DataFrame) -> tuple[int, lis
                     filas_validas,
                 )
             conn.commit()
+        clear_read_cache()
 
     return len(filas_validas), errores

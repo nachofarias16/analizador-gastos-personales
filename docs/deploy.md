@@ -20,7 +20,7 @@ Esta configuración permite publicar la aplicación con una URL pública para po
    - **Repository:** `nachofarias16/analizador-gastos-personales`
    - **Branch:** `main`
    - **Main file path:** `app/main.py`
-3. Abrí **Advanced settings...** → sección **Secrets** y pegá:
+3. Abrí **Advanced settings...** → elegí **Python 3.12** y en la sección **Secrets** pegá:
 
 ```toml
 DATABASE_URL = "postgresql://TU_USUARIO:TU_CLAVE@TU_HOST.neon.tech/neondb?sslmode=require"

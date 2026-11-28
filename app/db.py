@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 import os
 from pathlib import Path
+import threading
 from typing import Any
 
 import pandas as pd
@@ -11,6 +12,9 @@ import psycopg
 BASE_DIR = Path(__file__).resolve().parent.parent
 QUERIES_DIR = BASE_DIR / "queries"
 DB_DIR = BASE_DIR / "db"
+
+_conn_lock = threading.RLock()
+_shared_conn: psycopg.Connection | None = None
 
 
 def _get_secret(key: str) -> str | None:
@@ -44,10 +48,48 @@ def _get_conninfo() -> str:
     )
 
 
+def _reset_shared_connection() -> None:
+    global _shared_conn
+    if _shared_conn is not None:
+        try:
+            _shared_conn.close()
+        except Exception:
+            pass
+        _shared_conn = None
+
+
+def _acquire_shared_connection() -> psycopg.Connection:
+    global _shared_conn
+    if _shared_conn is None or _shared_conn.closed:
+        _shared_conn = psycopg.connect(_get_conninfo())
+    return _shared_conn
+
+
 @contextmanager
 def get_connection():
-    with psycopg.connect(_get_conninfo()) as conn:
-        yield conn
+    with _conn_lock:
+        conn = _acquire_shared_connection()
+        try:
+            yield conn
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            _reset_shared_connection()
+            raise
+        except Exception:
+            try:
+                if not conn.closed:
+                    conn.rollback()
+            except Exception:
+                _reset_shared_connection()
+            raise
+
+
+def clear_read_cache() -> None:
+    try:
+        import streamlit as st
+
+        st.cache_data.clear()
+    except Exception:
+        pass
 
 
 def ensure_database_initialized() -> bool:
@@ -80,34 +122,55 @@ def _normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _run_with_retry(fn):
+    for attempt in range(2):
+        try:
+            return fn()
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            if attempt == 1:
+                raise
+            _reset_shared_connection()
+
+
 def run_query_file(filename: str, app_params: dict[str, Any] | None = None) -> pd.DataFrame:
     sql_path = QUERIES_DIR / filename
     sql = sql_path.read_text(encoding="utf-8")
 
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            if app_params:
-                for key, value in app_params.items():
-                    if value is not None:
-                        cur.execute("SELECT set_config(%s, %s, true)", (f"app.{key}", str(value)))
-            cur.execute(sql)
-            columns = [desc.name for desc in cur.description]
-            rows = cur.fetchall()
+    def _op():
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                if app_params:
+                    for key, value in app_params.items():
+                        if value is not None:
+                            cur.execute("SELECT set_config(%s, %s, true)", (f"app.{key}", str(value)))
+                cur.execute(sql)
+                columns = [desc.name for desc in cur.description]
+                rows = cur.fetchall()
+            conn.commit()
+        return _normalize_dataframe(pd.DataFrame(rows, columns=columns))
 
-    return _normalize_dataframe(pd.DataFrame(rows, columns=columns))
+    return _run_with_retry(_op)
 
 
 def fetch_df(sql: str, params: tuple[Any, ...] | None = None) -> pd.DataFrame:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql, params or ())
-            columns = [desc.name for desc in cur.description]
-            rows = cur.fetchall()
-    return _normalize_dataframe(pd.DataFrame(rows, columns=columns))
+    def _op():
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, params or ())
+                columns = [desc.name for desc in cur.description]
+                rows = cur.fetchall()
+            conn.commit()
+        return _normalize_dataframe(pd.DataFrame(rows, columns=columns))
+
+    return _run_with_retry(_op)
 
 
 def execute_write(sql: str, params: tuple[Any, ...]) -> None:
-    with get_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-        conn.commit()
+    def _op():
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+            conn.commit()
+
+    _run_with_retry(_op)
+    clear_read_cache()
