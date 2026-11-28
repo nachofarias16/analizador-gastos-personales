@@ -83,12 +83,12 @@ def main() -> None:
     usuario_nombre = str(usuario_row["nombre"])
     hormiga_guardada = float(usuario_row["hormiga_pct_tope"])
     horas_sem_guardadas = float(usuario_row["horas_semanales"])
-    tour_step = st.session_state.get("tour_step", 0)
 
     # Barra superior editorial sin emojis decorativos ni sidebar.
     nav_brand, nav_tabs, nav_user = st.columns([0.22, 0.52, 0.26], vertical_alignment="center")
     with nav_brand:
         st.markdown(
+            '<span data-tour-anchor="nav"></span>'
             '<div style="font-size:1.3rem;font-weight:800;letter-spacing:-0.03em;color:#F4F4F0;">'
             'Plat<span style="color:#10B981;">app</span>'
             "</div>",
@@ -125,9 +125,8 @@ def main() -> None:
                 st.session_state["usuario_id"] = nuevo_uid
                 st.rerun()
             if st.button("Recorrido guiado", use_container_width=True):
-                st.session_state["tour_step"] = 1
-                st.session_state["modo_vista"] = "Movimientos"
-                st.session_state["mov_subvista"] = "Gastos fijos"
+                st.session_state["modo_vista"] = "Inicio"
+                st.session_state["lanzar_tour"] = True
                 st.rerun()
             if st.button("Crear perfil / iniciar sesión", use_container_width=True):
                 st.session_state["ob_step"] = 1
@@ -171,9 +170,6 @@ def main() -> None:
         fijo_sel = st.session_state.pop("fijo_a_pagar")
         ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
 
-    # Barra del recorrido guiado interactivo (lleva al usuario por las vistas reales).
-    ui.render_guided_tour_bar()
-
     if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, min_f, max_f)
@@ -213,19 +209,18 @@ def main() -> None:
                 fijos_pendientes=fijos_pend,
                 saldo_proyectado=saldo_proy,
                 ingreso_estimado=bool(p["ingreso_es_estimado"]),
-                highlight=(tour_step == 2),
             )
         else:
             ui.render_balance_hero(
                 saldo_disponible=ingreso_ref if ingreso_ref > 0 else None,
                 ingreso_mes=ingreso_ref,
                 gastado_mes=0.0,
-                highlight=(tour_step == 2),
             )
 
         with st.container(border=True):
             fh_l, fh_r = st.columns([0.78, 0.22], vertical_alignment="center")
             fh_l.markdown(
+                '<span data-tour-anchor="fijos"></span>'
                 '<div style="font-size:0.95rem;font-weight:700;color:#F4F4F0;">Gastos fijos del mes</div>',
                 unsafe_allow_html=True,
             )
@@ -282,10 +277,9 @@ def main() -> None:
                 inicio_mejor=r["inicio_mejor_racha"],
                 fin_mejor=r["fin_mejor_racha"],
                 ultimo_prescindible=r["ultimo_gasto_prescindible"],
-                highlight=(tour_step == 3),
             )
         else:
-            ui.render_streak_card(0, 0, highlight=(tour_step == 3))
+            ui.render_streak_card(0, 0)
 
         col_movs, col_lim = st.columns([0.62, 0.38])
         with col_movs:
@@ -296,8 +290,13 @@ def main() -> None:
             if not horas_df.empty:
                 ui.render_recent_expenses_list(horas_df.head(6))
             else:
-                with st.container(border=True):
-                    st.write("Todavía no registraste gastos. Usá + Nuevo gasto arriba o importá un CSV en Movimientos.")
+                st.markdown(
+                    '<div data-tour-target="ultimos" style="background:#16191D;border:1px solid #242930;'
+                    'border-radius:10px;padding:16px;color:#8E95A0;font-size:0.9rem;">'
+                    "Todavía no registraste gastos. Usá <strong>+ Nuevo gasto</strong> arriba o importá un CSV en Movimientos."
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
 
         with col_lim:
             st.markdown(
@@ -327,6 +326,9 @@ def main() -> None:
             else:
                 with st.container(border=True):
                     st.write("Sin límites definidos todavía. Podés crearlos en Movimientos → Ajustes.")
+
+        if st.session_state.pop("lanzar_tour", False):
+            ui.inject_spotlight_tour(usuario_nombre)
 
     elif modo == "Estadísticas":
         st_izq, st_der = st.columns([0.80, 0.20], vertical_alignment="center")

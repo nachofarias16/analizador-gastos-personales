@@ -267,91 +267,342 @@ def render_hormiga_valor_card(monto_pesos: float, porcentaje: float) -> None:
     )
 
 
-def render_guided_tour_bar() -> None:
-    paso = st.session_state.get("tour_step", 0)
-    if paso not in (1, 2, 3, 4):
-        return
-
-    contenidos = {
-        1: (
-            "Paso 1 de 4 · Tus gastos fijos mensuales",
-            "Te trajimos directo a Gastos fijos. Cargá alquiler, luz, gas, internet o gimnasio una sola vez: "
-            "Platapp los descuenta automáticamente de tu disponible y podés actualizar cualquier monto tocando Editar.",
-            "Siguiente: tu disponible  →",
-        ),
-        2: (
-            "Paso 2 de 4 · Tu disponible real y el costo en tiempo",
-            "Acá arriba ves cuánta plata te queda para llegar a fin de mes (ya reservando tus fijos). "
-            "Abajo, en cada gasto, el tiempo en azul te muestra cuántas horas de tu trabajo te costó esa compra.",
-            "Siguiente: tu racha  →",
-        ),
-        3: (
-            "Paso 3 de 4 · Tu racha sin prescindibles",
-            "El bloque resaltado abajo mide cuántos días seguidos pasaste sin compras evitables. "
-            "La llama crece y cambia de color por semana hasta llegar al nivel violeta al mes.",
-            "Siguiente: estadísticas  →",
-        ),
-        4: (
-            "Paso 4 de 4 · Estadísticas e inflación real (INDEC)",
-            "Te trajimos a Estadísticas. El ajuste por inflación se sincroniza directo desde datos.gob.ar, "
-            "y en las pestañas ves tu gasto hormiga, días pico y compras fuera de lo común.",
-            "Terminar recorrido",
-        ),
-    }
-
-    titulo, cuerpo, btn_next_lbl = contenidos[paso]
-
-    st.markdown(
+def inject_spotlight_tour(usuario_nombre: str) -> None:
+    nombre_js = usuario_nombre.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
+    components.html(
         f"""
-        <div class="tour-bar">
-            <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:#34D399;margin-bottom:4px;">
-                {titulo}
-            </div>
-            <div style="font-size:0.9rem;color:#E5E7EB;line-height:1.45;">
-                {cuerpo}
-            </div>
-        </div>
+        <script>
+        (function() {{
+            const win = window.parent;
+            const doc = win.document;
+
+            const old = doc.getElementById("platapp-tour-root");
+            if (old) old.remove();
+
+            const steps = [
+                {{
+                    target: null,
+                    eyebrow: "Bienvenido a Platapp",
+                    title: "Hola, {nombre_js}. Te guiamos en 30 segundos",
+                    body: "Primero vamos a ver tus gastos fijos del mes, después tu saldo disponible real, tu racha y dónde consultar tus estadísticas.",
+                    cta: "Empezar  →"
+                }},
+                {{
+                    target: "fijos",
+                    eyebrow: "Paso 1 de 5 · Gastos fijos",
+                    title: "Cargá tus compromisos fijos una sola vez",
+                    body: "Alquiler, luz, gas, internet o gimnasio: se descuentan solos de tu disponible cada mes. Cuando cambie el precio, tocás Editar y listo.",
+                    cta: "Siguiente  →"
+                }},
+                {{
+                    target: "balance",
+                    eyebrow: "Paso 2 de 5 · Tu disponible real",
+                    title: "Cuánta plata te queda para llegar a fin de mes",
+                    body: "Este número ya resta lo que gastaste y reserva tus fijos pendientes. Arriba a la derecha ves si a este ritmo cerrás el mes a favor.",
+                    cta: "Siguiente  →"
+                }},
+                {{
+                    target: "racha",
+                    eyebrow: "Paso 3 de 5 · Tu racha",
+                    title: "Cuidá tu llama sin gastos prescindibles",
+                    body: "Cada día consecutivo sin compras evitables agranda la llama y cambia su color por semana, hasta llegar al nivel violeta al cumplir un mes.",
+                    cta: "Siguiente  →"
+                }},
+                {{
+                    target: "ultimos",
+                    eyebrow: "Paso 4 de 5 · Costo en tiempo",
+                    title: "Cada compra traducida a tu trabajo",
+                    body: "Debajo de cada monto ves cuántas horas de tu jornada te costó ese gasto. Para sumar uno nuevo, usá el botón verde + Nuevo gasto arriba.",
+                    cta: "Siguiente  →"
+                }},
+                {{
+                    target: "nav",
+                    eyebrow: "Paso 5 de 5 · Navegación",
+                    title: "Todo a un clic desde arriba",
+                    body: "Desde esta barra pasás en un toque a Estadísticas (con inflación oficial del INDEC y gasto hormiga) o a Movimientos para ver tu historial y editar fijos.",
+                    cta: "¡Listo, empezar!"
+                }}
+            ];
+
+            const styleId = "platapp-tour-styles";
+            if (!doc.getElementById(styleId)) {{
+                const st = doc.createElement("style");
+                st.id = styleId;
+                st.textContent = `
+                    #platapp-tour-root {{
+                        position: fixed;
+                        inset: 0;
+                        z-index: 999999;
+                        pointer-events: auto;
+                        opacity: 0;
+                        transition: opacity 0.28s ease;
+                        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+                    }}
+                    #platapp-tour-root.visible {{ opacity: 1; }}
+                    .pt-shade {{
+                        position: fixed;
+                        background: rgba(7, 9, 11, 0.72);
+                        backdrop-filter: blur(4px);
+                        -webkit-backdrop-filter: blur(4px);
+                        transition: all 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+                    }}
+                    .pt-ring {{
+                        position: fixed;
+                        border: 2px solid #10B981;
+                        border-radius: 12px;
+                        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16), 0 12px 32px rgba(0, 0, 0, 0.45);
+                        pointer-events: none;
+                        transition: all 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+                    }}
+                    .pt-card {{
+                        position: fixed;
+                        width: 360px;
+                        max-width: calc(100vw - 32px);
+                        background: #16191D;
+                        border: 1px solid #2C333C;
+                        border-radius: 14px;
+                        padding: 20px 22px;
+                        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
+                        color: #F4F4F0;
+                        transition: top 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+                                    left 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+                                    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+                                    opacity 0.24s ease;
+                    }}
+                    .pt-eyebrow {{
+                        font-size: 0.72rem;
+                        font-weight: 700;
+                        text-transform: uppercase;
+                        letter-spacing: 0.08em;
+                        color: #34D399;
+                        margin-bottom: 6px;
+                    }}
+                    .pt-title {{
+                        font-size: 1.08rem;
+                        font-weight: 700;
+                        color: #F4F4F0;
+                        margin-bottom: 8px;
+                        line-height: 1.3;
+                    }}
+                    .pt-body {{
+                        font-size: 0.88rem;
+                        color: #B6BDC7;
+                        line-height: 1.5;
+                        margin-bottom: 16px;
+                    }}
+                    .pt-dots {{
+                        display: flex;
+                        gap: 5px;
+                        margin-bottom: 14px;
+                    }}
+                    .pt-dot {{
+                        height: 5px;
+                        width: 7px;
+                        border-radius: 999px;
+                        background: #2C333C;
+                        transition: all 0.25s ease;
+                    }}
+                    .pt-dot.active {{
+                        width: 22px;
+                        background: #10B981;
+                    }}
+                    .pt-dot.done {{
+                        background: rgba(16, 185, 129, 0.5);
+                    }}
+                    .pt-actions {{
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        gap: 8px;
+                    }}
+                    .pt-btn-group {{
+                        display: flex;
+                        gap: 8px;
+                    }}
+                    .pt-btn {{
+                        border: none;
+                        border-radius: 8px;
+                        padding: 8px 14px;
+                        font-size: 0.84rem;
+                        font-weight: 600;
+                        cursor: pointer;
+                        font-family: inherit;
+                        transition: background 0.15s ease, color 0.15s ease;
+                    }}
+                    .pt-btn-ghost {{
+                        background: transparent;
+                        color: #8E95A0;
+                        padding-left: 4px;
+                    }}
+                    .pt-btn-ghost:hover {{ color: #F4F4F0; }}
+                    .pt-btn-sec {{
+                        background: #22272E;
+                        color: #E5E7EB;
+                    }}
+                    .pt-btn-sec:hover {{ background: #2D343E; }}
+                    .pt-btn-pri {{
+                        background: #10B981;
+                        color: #08120E;
+                    }}
+                    .pt-btn-pri:hover {{ background: #34D399; }}
+                `;
+                doc.head.appendChild(st);
+            }}
+
+            const root = doc.createElement("div");
+            root.id = "platapp-tour-root";
+            root.innerHTML = `
+                <div class="pt-shade" id="pt-top"></div>
+                <div class="pt-shade" id="pt-bottom"></div>
+                <div class="pt-shade" id="pt-left"></div>
+                <div class="pt-shade" id="pt-right"></div>
+                <div class="pt-ring" id="pt-ring"></div>
+                <div class="pt-card" id="pt-card">
+                    <div class="pt-dots" id="pt-dots"></div>
+                    <div class="pt-eyebrow" id="pt-eyebrow"></div>
+                    <div class="pt-title" id="pt-title"></div>
+                    <div class="pt-body" id="pt-body"></div>
+                    <div class="pt-actions">
+                        <button class="pt-btn pt-btn-ghost" id="pt-skip">Omitir</button>
+                        <div class="pt-btn-group">
+                            <button class="pt-btn pt-btn-sec" id="pt-prev">←</button>
+                            <button class="pt-btn pt-btn-pri" id="pt-next"></button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            doc.body.appendChild(root);
+
+            const elTop = root.querySelector("#pt-top");
+            const elBottom = root.querySelector("#pt-bottom");
+            const elLeft = root.querySelector("#pt-left");
+            const elRight = root.querySelector("#pt-right");
+            const elRing = root.querySelector("#pt-ring");
+            const elCard = root.querySelector("#pt-card");
+            const elDots = root.querySelector("#pt-dots");
+            const elEyebrow = root.querySelector("#pt-eyebrow");
+            const elTitle = root.querySelector("#pt-title");
+            const elBody = root.querySelector("#pt-body");
+            const btnPrev = root.querySelector("#pt-prev");
+            const btnNext = root.querySelector("#pt-next");
+            const btnSkip = root.querySelector("#pt-skip");
+
+            let idx = 0;
+
+            function findTarget(name) {{
+                if (!name) return null;
+                const direct = doc.querySelector(`[data-tour-target="${{name}}"]`);
+                if (direct) return direct;
+                const anchor = doc.querySelector(`[data-tour-anchor="${{name}}"]`);
+                if (!anchor) return null;
+                if (name === "nav") return anchor.closest('[data-testid="stHorizontalBlock"]') || anchor.parentElement;
+                return anchor.closest('[data-testid="stVerticalBlockBorderWrapper"]') || anchor.parentElement;
+            }}
+
+            function positionAll() {{
+                const step = steps[idx];
+                const vw = win.innerWidth;
+                const vh = win.innerHeight;
+                const target = findTarget(step.target);
+
+                if (!target) {{
+                    // Paso de bienvenida: difuminado completo con tarjeta centrada.
+                    elTop.style.cssText = "top:0;left:0;width:100vw;height:100vh;";
+                    elBottom.style.cssText = "top:100vh;left:0;width:100vw;height:0;";
+                    elLeft.style.cssText = "top:0;left:0;width:0;height:0;";
+                    elRight.style.cssText = "top:0;left:100vw;width:0;height:0;";
+                    elRing.style.opacity = "0";
+                    elCard.style.top = "50%";
+                    elCard.style.left = "50%";
+                    elCard.style.transform = "translate(-50%, -50%)";
+                    return;
+                }}
+
+                const rect = target.getBoundingClientRect();
+                const pad = 8;
+                const top = Math.max(0, rect.top - pad);
+                const left = Math.max(0, rect.left - pad);
+                const width = Math.min(vw - left, rect.width + pad * 2);
+                const height = Math.min(vh - top, rect.height + pad * 2);
+                const bottom = top + height;
+                const right = left + width;
+
+                elTop.style.cssText = `top:0;left:0;width:100vw;height:${{top}}px;`;
+                elBottom.style.cssText = `top:${{bottom}}px;left:0;width:100vw;height:${{Math.max(0, vh - bottom)}}px;`;
+                elLeft.style.cssText = `top:${{top}}px;left:0;width:${{left}}px;height:${{height}}px;`;
+                elRight.style.cssText = `top:${{top}}px;left:${{right}}px;width:${{Math.max(0, vw - right)}}px;height:${{height}}px;`;
+
+                elRing.style.opacity = "1";
+                elRing.style.top = `${{top}}px`;
+                elRing.style.left = `${{left}}px`;
+                elRing.style.width = `${{width}}px`;
+                elRing.style.height = `${{height}}px`;
+
+                const cardW = Math.min(360, vw - 32);
+                const cardH = elCard.offsetHeight || 220;
+                let cardTop = bottom + 14;
+                if (cardTop + cardH > vh - 16) {{
+                    cardTop = Math.max(16, top - cardH - 14);
+                }}
+                let cardLeft = Math.min(Math.max(16, left), vw - cardW - 16);
+
+                elCard.style.transform = "translate(0, 0)";
+                elCard.style.top = `${{cardTop}}px`;
+                elCard.style.left = `${{cardLeft}}px`;
+            }}
+
+            function renderStep() {{
+                const step = steps[idx];
+                elEyebrow.textContent = step.eyebrow;
+                elTitle.textContent = step.title;
+                elBody.textContent = step.body;
+                btnNext.textContent = step.cta;
+                btnPrev.style.display = idx === 0 ? "none" : "inline-block";
+                elDots.innerHTML = steps.map((_, i) =>
+                    `<span class="pt-dot ${{i === idx ? 'active' : (i < idx ? 'done' : '')}}"></span>`
+                ).join("");
+
+                const target = findTarget(step.target);
+                if (target) {{
+                    target.scrollIntoView({{ behavior: "smooth", block: "center" }});
+                    setTimeout(positionAll, 240);
+                }}
+                positionAll();
+            }}
+
+            function closeTour() {{
+                root.classList.remove("visible");
+                win.removeEventListener("resize", positionAll);
+                win.removeEventListener("scroll", positionAll, true);
+                setTimeout(() => root.remove(), 280);
+            }}
+
+            btnNext.addEventListener("click", () => {{
+                if (idx < steps.length - 1) {{
+                    idx += 1;
+                    renderStep();
+                }} else {{
+                    closeTour();
+                }}
+            }});
+            btnPrev.addEventListener("click", () => {{
+                if (idx > 0) {{
+                    idx -= 1;
+                    renderStep();
+                }}
+            }});
+            btnSkip.addEventListener("click", closeTour);
+
+            win.addEventListener("resize", positionAll);
+            win.addEventListener("scroll", positionAll, true);
+
+            renderStep();
+            requestAnimationFrame(() => root.classList.add("visible"));
+        }})();
+        </script>
         """,
-        unsafe_allow_html=True,
+        height=0,
     )
-
-    c_prev, c_act, c_next, c_skip = st.columns([0.18, 0.30, 0.34, 0.18])
-    if paso > 1:
-        if c_prev.button("← Anterior", key="tour_prev", use_container_width=True):
-            nuevo = paso - 1
-            st.session_state["tour_step"] = nuevo
-            if nuevo == 1:
-                st.session_state["modo_vista"] = "Movimientos"
-                st.session_state["mov_subvista"] = "Gastos fijos"
-            elif nuevo in (2, 3):
-                st.session_state["modo_vista"] = "Inicio"
-            st.rerun()
-
-    if paso == 1:
-        if c_act.button("+ Agregar un gasto fijo", key="tour_add_fijo", use_container_width=True):
-            st.session_state["abrir_nuevo_fijo"] = True
-            st.rerun()
-
-    if c_next.button(btn_next_lbl, type="primary", key="tour_next", use_container_width=True):
-        if paso == 1:
-            st.session_state["tour_step"] = 2
-            st.session_state["modo_vista"] = "Inicio"
-        elif paso == 2:
-            st.session_state["tour_step"] = 3
-            st.session_state["modo_vista"] = "Inicio"
-        elif paso == 3:
-            st.session_state["tour_step"] = 4
-            st.session_state["modo_vista"] = "Estadísticas"
-        else:
-            st.session_state["tour_step"] = 0
-            st.session_state["modo_vista"] = "Inicio"
-        st.rerun()
-
-    if c_skip.button("Cerrar guía", key="tour_close", use_container_width=True):
-        st.session_state["tour_step"] = 0
-        st.rerun()
-
-    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
 
 
 def render_balance_hero(
@@ -385,7 +636,7 @@ def render_balance_hero(
 
     st.markdown(
         f"""
-        <div style="
+        <div data-tour-target="balance" style="
             background: #16191D;
             border: {borde};
             border-radius: 10px;
@@ -449,7 +700,7 @@ def render_recent_expenses_list(df: pd.DataFrame) -> None:
             f'</div>'
         )
     st.markdown(
-        '<div style="background:#16191D;border:1px solid #242930;'
+        '<div data-tour-target="ultimos" style="background:#16191D;border:1px solid #242930;'
         'border-radius:10px;overflow:hidden;">'
         + "".join(items_html)
         + "</div>",
@@ -482,7 +733,7 @@ def render_movimientos_feed(df: pd.DataFrame) -> None:
             f'</div>'
         )
     st.markdown(
-        '<div style="background:#16191D;border:1px solid #242930;'
+        '<div data-tour-target="ultimos" style="background:#16191D;border:1px solid #242930;'
         'border-radius:10px;overflow:hidden;">'
         + "".join(items_html)
         + "</div>",
@@ -595,7 +846,7 @@ def render_streak_card(
 
     borde = "1.5px solid #10B981" if highlight else "1px solid #242930"
     html = f"""
-    <div style="
+    <div data-tour-target="racha" style="
         background: #16191D;
         border: {borde};
         border-left: 3px solid {tier['outer']};
@@ -810,9 +1061,8 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             )
             st.session_state["usuario_id"] = nuevo_id
             st.session_state["mostrar_onboarding"] = False
-            st.session_state["tour_step"] = 1
-            st.session_state["modo_vista"] = "Movimientos"
-            st.session_state["mov_subvista"] = "Gastos fijos"
+            st.session_state["lanzar_tour"] = True
+            st.session_state["modo_vista"] = "Inicio"
             st.session_state["ob_step"] = 1
             for k in ("ob_email", "ob_nombre", "ob_sueldo_txt", "ob_horas_txt", "ob_sueldo_val", "ob_horas_val"):
                 st.session_state.pop(k, None)
