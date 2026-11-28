@@ -11,6 +11,12 @@ def fmt_ars(valor: float | None, decimales: int = 0) -> str:
     return f"{signo}$ {texto}"
 
 
+def fmt_miles(valor: float) -> str:
+    if float(valor).is_integer():
+        return f"{int(valor):,}".replace(",", ".")
+    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def fmt_horas(horas: float | None) -> str:
     if horas is None or pd.isna(horas):
         return "-"
@@ -41,12 +47,19 @@ def parse_monto_libre(texto: str) -> float | None:
     return valor if valor > 0 else None
 
 
-def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str) -> None:
-    col_t, col_q = st.columns([0.93, 0.07], vertical_alignment="center")
+def formatear_input_miles(state_key: str) -> None:
+    raw = str(st.session_state.get(state_key, ""))
+    val = parse_monto_libre(raw)
+    if val is not None:
+        st.session_state[state_key] = fmt_miles(val)
+
+
+def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str, etiqueta_ayuda: str = "?") -> None:
+    col_t, col_q = st.columns([0.82, 0.18], vertical_alignment="center")
     with col_t:
         st.subheader(titulo)
     with col_q:
-        with st.popover("?"):
+        with st.popover(etiqueta_ayuda):
             st.markdown(f"**{ayuda_titulo}**")
             st.markdown(ayuda_texto)
 
@@ -60,16 +73,16 @@ def render_hormiga_valor_card(monto_pesos: float, porcentaje: float) -> None:
             border-radius: 14px;
             padding: 18px 20px;
             text-align: center;
-            margin: 8px 0 12px 0;
+            margin: 8px 0 10px 0;
         ">
-            <div style="font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: #94A3B8;">
-                Límite por compra
+            <div style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: #94A3B8;">
+                Compras de hasta
             </div>
             <div style="font-size: 2.35rem; font-weight: 800; color: #F8FAFC; line-height: 1.15; margin: 4px 0;">
                 {fmt_ars(monto_pesos)}
             </div>
             <div style="font-size: 0.85rem; color: #93C5FD;">
-                {porcentaje:.2f}% de tu ingreso mensual
+                equivale al {porcentaje:.2f}% de tu sueldo
             </div>
         </div>
         """,
@@ -235,7 +248,7 @@ def _render_step_dots(paso: int, total: int = 4) -> None:
     st.markdown(f'<div style="text-align:center;margin-bottom:14px;">{dots}</div>', unsafe_allow_html=True)
 
 
-@st.dialog("Bienvenido", width="small")
+@st.dialog(" ", width="small")
 def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
     paso = st.session_state.get("ob_step", 1)
     _render_step_dots(paso, 4)
@@ -271,11 +284,11 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             st.session_state["ob_email"] = email_in.strip().lower() if "@" in email_in else ""
             st.session_state["ob_step"] = 2
             st.rerun()
-        st.caption("Acceso con Google en modo demo local (OAuth 2.0 real fuera de alcance en v1).")
+        st.caption("Modo local (OAuth 2.0 real previsto para v2).")
 
         if not usuarios_df.empty:
             st.divider()
-            st.caption("¿Solo querés mirar cómo funciona con datos cargados?")
+            st.caption("¿Querés explorar primero con 6 meses de datos cargados?")
             cols = st.columns(min(len(usuarios_df), 2))
             for idx, (_, row) in enumerate(usuarios_df.head(2).iterrows()):
                 if cols[idx].button(
@@ -313,11 +326,19 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
 
     elif paso == 3:
         st.markdown("#### ¿Cuánto ganás por mes aproximadamente?")
+        if "ob_sueldo_input" not in st.session_state:
+            st.session_state["ob_sueldo_input"] = st.session_state.get("ob_sueldo_txt", "")
+
         sueldo_in = st.text_input(
-            "Ingreso mensual (ARS)",
-            value=st.session_state.get("ob_sueldo_txt", ""),
+            "Ingreso mensual en pesos (ARS)",
+            key="ob_sueldo_input",
             placeholder="Ej. 1.500.000",
+            on_change=formatear_input_miles,
+            args=("ob_sueldo_input",),
         )
+        sueldo_preview = parse_monto_libre(sueldo_in)
+        if sueldo_preview is not None and "." not in sueldo_in:
+            st.caption(f"Ingresado: **{fmt_ars(sueldo_preview)}**")
 
         horas_in = st.text_input(
             "¿Cuántas horas trabajás por semana?",
@@ -346,7 +367,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             elif horas_val is None or horas_val > 168:
                 st.error("Ingresá tus horas semanales (entre 1 y 168, ej. 40).")
             else:
-                st.session_state["ob_sueldo_txt"] = sueldo_in
+                st.session_state["ob_sueldo_txt"] = fmt_miles(sueldo_val)
                 st.session_state["ob_horas_txt"] = horas_in
                 st.session_state["ob_sueldo_val"] = sueldo_val
                 st.session_state["ob_horas_val"] = horas_val
@@ -354,17 +375,14 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
                 st.rerun()
 
     elif paso == 4:
-        h_col, q_col = st.columns([0.86, 0.14], vertical_alignment="center")
-        with h_col:
-            st.markdown("#### Definí tu gasto hormiga")
-        with q_col:
-            with st.popover("?"):
-                st.markdown("**¿Qué es el gasto hormiga y por qué eliminarlo?**")
-                st.markdown(
-                    "Son compras chicas y frecuentes que parecen inofensivas (café al paso, kiosco, delivery). "
-                    "Cada una cuesta poco, pero repetidas todo el mes terminan llevándose una parte enorme de tu sueldo.\n\n"
-                    "Arranca en **2% de tu ingreso** para que no quede desactualizado con la inflación, pero podés ajustarlo a tu criterio."
-                )
+        st.markdown("#### ¿Hasta qué monto considerás un gasto hormiga?")
+        with st.popover("¿Qué es un gasto hormiga?"):
+            st.markdown("**¿Qué es el gasto hormiga y por qué conviene frenarlo?**")
+            st.markdown(
+                "Son compras chicas y repetidas que parecen inofensivas (café al paso, kiosco, delivery). "
+                "Cada una cuesta poco, pero sumadas todo el mes y el año terminan llevándose una gran parte de tu sueldo.\n\n"
+                "Arranca en **2% de tu ingreso** para que no quede viejo con la inflación, pero podés mover el control al monto que te parezca."
+            )
 
         sueldo_val = float(st.session_state.get("ob_sueldo_val", 1500000.0))
         hormiga_pct = st.session_state.get("ob_hormiga_pct", 2.0)
@@ -381,7 +399,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
         st.session_state["ob_hormiga_pct"] = hormiga_pct
 
         render_hormiga_valor_card(sueldo_val * (hormiga_pct / 100.0), hormiga_pct)
-        st.caption("Mové el control para elegir desde qué monto querés que detectemos tus gastos hormiga.")
+        st.caption("Si repetís compras prescindibles de este monto o menos, te avisamos cuánto te suman al mes y al año.")
 
         c_back, c_finish = st.columns(2)
         if c_back.button("←  Volver", use_container_width=True):
@@ -398,6 +416,14 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             st.session_state["usuario_id"] = nuevo_id
             st.session_state["mostrar_onboarding"] = False
             st.session_state["ob_step"] = 1
-            for k in ("ob_email", "ob_nombre", "ob_sueldo_txt", "ob_horas_txt", "ob_sueldo_val", "ob_horas_val"):
+            for k in (
+                "ob_email",
+                "ob_nombre",
+                "ob_sueldo_txt",
+                "ob_sueldo_input",
+                "ob_horas_txt",
+                "ob_sueldo_val",
+                "ob_horas_val",
+            ):
                 st.session_state.pop(k, None)
             st.rerun()

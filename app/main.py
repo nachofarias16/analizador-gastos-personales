@@ -54,11 +54,23 @@ def main() -> None:
         st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
 
     if st.session_state["mostrar_onboarding"]:
+        st.markdown(
+            """
+            <style>
+                [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none !important; }
+                .stApp {
+                    background: radial-gradient(circle at 50% 20%, #1E293B 0%, #0F172A 65%, #090F1D 100%) !important;
+                }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
         ui.render_onboarding_dialog(usuarios_df, repo)
+        return
 
     if usuarios_df.empty:
-        st.info("Configurá tu perfil para empezar a registrar tus gastos.")
-        return
+        st.session_state["mostrar_onboarding"] = True
+        st.rerun()
 
     usuario_map = {int(r["id"]): r for _, r in usuarios_df.iterrows()}
     if st.session_state.get("usuario_id") not in usuario_map:
@@ -115,6 +127,8 @@ def main() -> None:
     meses_disp = repo.get_meses_disponibles(usuario_id)
     mes_actual = meses_disp[0] if meses_disp else date.today().replace(day=1)
     ingreso_ref = repo.get_ultimo_ingreso_mensual(usuario_id)
+    cats_activas = repo.get_categorias(solo_activas=True)
+    mps_activos = repo.get_medios_pago(solo_activos=True)
 
     tab_resumen, tab_habitos, tab_horas, tab_gestion = st.tabs(
         ["Tu mes hoy", "Gasto hormiga y hábitos", "Horas de trabajo y alertas", "Cargar movimientos"]
@@ -128,191 +142,223 @@ def main() -> None:
         presup_df = repo.get_alertas_presupuesto(usuario_id, mes_actual)
         horas_ref_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
 
-        ui.render_section_header(
-            "Tu racha sin gastos prescindibles",
-            "¿Cómo funciona el fueguito?",
-            "Cuenta cuántos días seguidos pasaste sin comprar en rubros prescindibles "
-            "(como delivery, café al paso, kiosco o salidas).\n\n"
-            "- **0 días:** llama apagada\n"
-            "- **1 a 2 días:** chispa ámbar\n"
-            "- **3 a 6 días:** llama naranja\n"
-            "- **1 semana (7–13 días):** llama roja\n"
-            "- **2 semanas (14–29 días):** llama violeta\n"
-            "- **1 mes o más (30+ días):** llama azul",
-        )
-        if not rachas_df.empty:
-            r = rachas_df.iloc[0]
-            ui.render_streak_card(
-                racha_actual=int(r["racha_actual_dias"]),
-                mejor_racha=int(r["mejor_racha_dias"]),
-                inicio_mejor=r["inicio_mejor_racha"],
-                fin_mejor=r["fin_mejor_racha"],
-                ultimo_prescindible=r["ultimo_gasto_prescindible"],
+        if real_df.empty and horas_ref_df.empty:
+            vh_ini = ingreso_ref / (horas_sem_guardadas * 4.33) if ingreso_ref > 0 else 0
+            st.info(
+                f"Tu perfil ya está listo. Con tu ingreso de **{ui.fmt_ars(ingreso_ref)}** "
+                f"tu hora de trabajo vale **{ui.fmt_ars(vh_ini)}**. Cargá tu primer gasto abajo "
+                f"(o subí un CSV en la pestaña *Cargar movimientos*) para ver tus estadísticas."
             )
+            with st.container(border=True):
+                st.markdown("#### Cargá tu primer gasto")
+                with st.form("form_primer_gasto", clear_on_submit=True):
+                    fg1, fg2 = st.columns(2)
+                    fg_fecha = fg1.date_input("Fecha", value=date.today())
+                    fg_monto_txt = fg2.text_input("Monto (ARS)", placeholder="Ej. 15.000")
+                    fg_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
+                    fg_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
+                    fg_cat = fg1.selectbox("Rubro", list(fg_cat_map.keys()))
+                    fg_mp = fg2.selectbox("Medio de pago", list(fg_mp_map.keys()))
+                    fg_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Alquiler, supermercado o café")
+                    if st.form_submit_button("Guardar primer gasto", type="primary"):
+                        fg_monto = ui.parse_monto_libre(fg_monto_txt)
+                        if fg_monto is None:
+                            st.error("Ingresá un monto válido mayor a 0.")
+                        else:
+                            repo.insert_gasto(usuario_id, fg_cat_map[fg_cat], fg_mp_map[fg_mp], fg_monto, fg_fecha, fg_desc)
+                            st.success("Gasto guardado.")
+                            st.rerun()
         else:
-            ui.render_streak_card(0, 0)
-
-        col1, col2, col3, col4 = st.columns(4)
-        if not real_df.empty:
-            ultimo = real_df.iloc[-1]
-            delta_real = (
-                f"{ultimo['variacion_real_pct']:+.1f}% vs mes anterior (sin inflación)"
-                if pd.notna(ultimo["variacion_real_pct"])
-                else None
-            )
-            col1.metric("Gastado el último mes", ui.fmt_ars(ultimo["gasto_nominal"]), delta_real)
-        else:
-            col1.metric("Gastado el último mes", "-")
-
-        if not horas_ref_df.empty and pd.notna(horas_ref_df.iloc[0]["valor_hora_aplicado"]):
-            vh = float(horas_ref_df.iloc[0]["valor_hora_aplicado"])
-            col2.metric("Valor de tu hora", ui.fmt_ars(vh))
-        elif ingreso_ref > 0:
-            col2.metric("Valor de tu hora (est.)", ui.fmt_ars(ingreso_ref / (horas_sem_guardadas * 4.33)))
-        else:
-            col2.metric("Valor de tu hora", "-")
-
-        if not fijos_df.empty and pd.notna(fijos_df.iloc[-1]["pct_fijos_ingreso"]):
-            ult_f = fijos_df.iloc[-1]
-            col3.metric(
-                "Comprometido en fijos",
-                f"{ult_f['pct_fijos_ingreso']:.0f}% del sueldo",
-                ui.fmt_ars(ult_f["gasto_fijo"]),
-            )
-        else:
-            col3.metric("Comprometido en fijos", "-")
-
-        if not proy_df.empty:
-            p = proy_df.iloc[0]
-            col4.metric(
-                f"Cierre estimado ({pd.to_datetime(p['mes']).strftime('%m/%Y')})",
-                ui.fmt_ars(p["gasto_total_proyectado"]),
-                f"Saldo: {ui.fmt_ars(p['saldo_proyectado'])}",
-            )
-        else:
-            col4.metric("Cierre estimado", "-")
-
-        if not proy_df.empty:
-            p = proy_df.iloc[0]
-            alerta = p["estado_alerta"]
-            nota_est = " (usando tu sueldo del mes anterior porque todavía no cargaste el de este mes)" if p["ingreso_es_estimado"] else ""
-            resumen_proy = (
-                f"Al día {int(p['dias_transcurridos'])} de {int(p['dias_del_mes'])}, "
-                f"venís gastando {ui.fmt_ars(p['ritmo_diario_variable'])} por día en variables. "
-                f"Sumando tus fijos ({ui.fmt_ars(p['fijos_proyectados'])}), cerrarías el mes en "
-                f"**{ui.fmt_ars(p['gasto_total_proyectado'])}** frente a un ingreso de "
-                f"**{ui.fmt_ars(p['ingreso_referencia'])}**{nota_est}."
-            )
-            if alerta == "DEFICIT_PROYECTADO":
-                st.error(f"A este ritmo no llegás a cubrir el mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
-            elif alerta == "MARGEN_AJUSTADO":
-                st.warning(f"Venís con poco margen para fin de mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
-            elif alerta == "OK":
-                st.success(f"Venís bien encaminado: te quedarían {ui.fmt_ars(p['saldo_proyectado'])} al cierre. {resumen_proy}")
-            else:
-                st.info("Cargá tu ingreso del mes en 'Cargar movimientos' para proyectar si llegás a fin de mes.")
-
-        c_izq, c_der = st.columns(2)
-        with c_izq:
             ui.render_section_header(
-                "¿Gastaste más o solo subieron los precios?",
-                "Gasto real vs. gasto en pesos del momento",
-                "Con inflación, gastar más pesos no siempre significa consumir más. "
-                "La línea azul trae todos tus meses a **pesos de hoy** usando el IPC: "
-                "si sube, realmente consumiste más; si baja, gastaste más pesos solo por los precios.",
+                "Tu racha sin gastos prescindibles",
+                "¿Cómo funciona el fueguito?",
+                "Cuenta cuántos días seguidos pasaste sin comprar en rubros prescindibles "
+                "(como delivery, café al paso, kiosco o salidas).\n\n"
+                "- **0 días:** llama apagada\n"
+                "- **1 a 2 días:** chispa ámbar\n"
+                "- **3 a 6 días:** llama naranja\n"
+                "- **1 semana (7–13 días):** llama roja\n"
+                "- **2 semanas (14–29 días):** llama violeta\n"
+                "- **1 mes o más (30+ días):** llama azul",
             )
+            if not rachas_df.empty:
+                r = rachas_df.iloc[0]
+                ui.render_streak_card(
+                    racha_actual=int(r["racha_actual_dias"]),
+                    mejor_racha=int(r["mejor_racha_dias"]),
+                    inicio_mejor=r["inicio_mejor_racha"],
+                    fin_mejor=r["fin_mejor_racha"],
+                    ultimo_prescindible=r["ultimo_gasto_prescindible"],
+                )
+            else:
+                ui.render_streak_card(0, 0)
+
+            col1, col2, col3, col4 = st.columns(4)
             if not real_df.empty:
-                real_df["mes_label"] = pd.to_datetime(real_df["mes"]).dt.strftime("%Y-%m")
-                mes_base_str = pd.to_datetime(real_df["mes_base"].iloc[0]).strftime("%m/%Y")
-                fig_ipc = go.Figure()
-                fig_ipc.add_trace(
-                    go.Scatter(
-                        x=real_df["mes_label"],
-                        y=real_df["gasto_nominal"],
-                        mode="lines+markers",
-                        name="Lo que pagaste ese mes",
-                        line=dict(color="#94A3B8", width=2, dash="dash"),
-                    )
+                ultimo = real_df.iloc[-1]
+                delta_real = (
+                    f"{ultimo['variacion_real_pct']:+.1f}% vs mes anterior (sin inflación)"
+                    if pd.notna(ultimo["variacion_real_pct"])
+                    else None
                 )
-                fig_ipc.add_trace(
-                    go.Scatter(
-                        x=real_df["mes_label"],
-                        y=real_df["gasto_real"],
-                        mode="lines+markers",
-                        name=f"A precios de {mes_base_str}",
-                        line=dict(color="#3B82F6", width=3),
-                    )
-                )
-                st.plotly_chart(style_fig(fig_ipc, "", "ARS"), use_container_width=True)
+                col1.metric("Gastado el último mes", ui.fmt_ars(ultimo["gasto_nominal"]), delta_real)
             else:
-                st.info("Todavía no hay gastos con datos de inflación en este período.")
+                col1.metric("Gastado el último mes", "-")
 
-        with c_der:
+            if not horas_ref_df.empty and pd.notna(horas_ref_df.iloc[0]["valor_hora_aplicado"]):
+                vh = float(horas_ref_df.iloc[0]["valor_hora_aplicado"])
+                col2.metric("Valor de tu hora", ui.fmt_ars(vh))
+            elif ingreso_ref > 0:
+                col2.metric("Valor de tu hora (est.)", ui.fmt_ars(ingreso_ref / (horas_sem_guardadas * 4.33)))
+            else:
+                col2.metric("Valor de tu hora", "-")
+
+            if not fijos_df.empty and pd.notna(fijos_df.iloc[-1]["pct_fijos_ingreso"]):
+                ult_f = fijos_df.iloc[-1]
+                col3.metric(
+                    "Comprometido en fijos",
+                    f"{ult_f['pct_fijos_ingreso']:.0f}% del sueldo",
+                    ui.fmt_ars(ult_f["gasto_fijo"]),
+                )
+            else:
+                col3.metric("Comprometido en fijos", "-")
+
+            if not proy_df.empty:
+                p = proy_df.iloc[0]
+                col4.metric(
+                    f"Cierre estimado ({pd.to_datetime(p['mes']).strftime('%m/%Y')})",
+                    ui.fmt_ars(p["gasto_total_proyectado"]),
+                    f"Saldo: {ui.fmt_ars(p['saldo_proyectado'])}",
+                )
+            else:
+                col4.metric("Cierre estimado", "-")
+
+            if not proy_df.empty:
+                p = proy_df.iloc[0]
+                alerta = p["estado_alerta"]
+                nota_est = (
+                    " (usando tu sueldo del mes anterior porque todavía no cargaste el de este mes)"
+                    if p["ingreso_es_estimado"]
+                    else ""
+                )
+                resumen_proy = (
+                    f"Al día {int(p['dias_transcurridos'])} de {int(p['dias_del_mes'])}, "
+                    f"venís gastando {ui.fmt_ars(p['ritmo_diario_variable'])} por día en variables. "
+                    f"Sumando tus fijos ({ui.fmt_ars(p['fijos_proyectados'])}), cerrarías el mes en "
+                    f"**{ui.fmt_ars(p['gasto_total_proyectado'])}** frente a un ingreso de "
+                    f"**{ui.fmt_ars(p['ingreso_referencia'])}**{nota_est}."
+                )
+                if alerta == "DEFICIT_PROYECTADO":
+                    st.error(f"A este ritmo no llegás a cubrir el mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
+                elif alerta == "MARGEN_AJUSTADO":
+                    st.warning(f"Venís con poco margen para fin de mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
+                elif alerta == "OK":
+                    st.success(f"Venís bien encaminado: te quedarían {ui.fmt_ars(p['saldo_proyectado'])} al cierre. {resumen_proy}")
+                else:
+                    st.info("Cargá tu ingreso del mes en 'Cargar movimientos' para proyectar si llegás a fin de mes.")
+
+            c_izq, c_der = st.columns(2)
+            with c_izq:
+                ui.render_section_header(
+                    "¿Gastaste más o solo subieron los precios?",
+                    "Gasto real vs. gasto en pesos del momento",
+                    "Con inflación, gastar más pesos no siempre significa consumir más. "
+                    "La línea azul trae todos tus meses a **pesos de hoy** usando el IPC: "
+                    "si sube, realmente consumiste más; si baja, gastaste más pesos solo por los precios.",
+                )
+                if not real_df.empty:
+                    real_df["mes_label"] = pd.to_datetime(real_df["mes"]).dt.strftime("%Y-%m")
+                    mes_base_str = pd.to_datetime(real_df["mes_base"].iloc[0]).strftime("%m/%Y")
+                    fig_ipc = go.Figure()
+                    fig_ipc.add_trace(
+                        go.Scatter(
+                            x=real_df["mes_label"],
+                            y=real_df["gasto_nominal"],
+                            mode="lines+markers",
+                            name="Lo que pagaste ese mes",
+                            line=dict(color="#94A3B8", width=2, dash="dash"),
+                        )
+                    )
+                    fig_ipc.add_trace(
+                        go.Scatter(
+                            x=real_df["mes_label"],
+                            y=real_df["gasto_real"],
+                            mode="lines+markers",
+                            name=f"A precios de {mes_base_str}",
+                            line=dict(color="#3B82F6", width=3),
+                        )
+                    )
+                    st.plotly_chart(style_fig(fig_ipc, "", "ARS"), use_container_width=True)
+                else:
+                    st.info("Todavía no hay gastos con datos de inflación en este período.")
+
+            with c_der:
+                ui.render_section_header(
+                    "¿Cuánto se va en fijos y cuánto te queda libre?",
+                    "Gastos fijos vs. variables",
+                    "Los **gastos fijos** (alquiler, expensas, internet) ya están comprometidos antes de empezar el mes. "
+                    "Compararlos contra la línea verde (tu ingreso) te muestra cuánto margen real tenés para el resto.",
+                )
+                if not fijos_df.empty:
+                    fijos_df["mes_label"] = pd.to_datetime(fijos_df["mes"]).dt.strftime("%Y-%m")
+                    fig_fv = go.Figure()
+                    fig_fv.add_trace(
+                        go.Bar(name="Gastos fijos", x=fijos_df["mes_label"], y=fijos_df["gasto_fijo"], marker_color="#1D4ED8")
+                    )
+                    fig_fv.add_trace(
+                        go.Bar(name="Gastos variables", x=fijos_df["mes_label"], y=fijos_df["gasto_variable"], marker_color="#38BDF8")
+                    )
+                    fig_fv.add_trace(
+                        go.Scatter(
+                            name="Tu ingreso",
+                            x=fijos_df["mes_label"],
+                            y=fijos_df["ingreso_total"],
+                            mode="lines+markers",
+                            line=dict(color="#22C55E", width=3),
+                        )
+                    )
+                    fig_fv.update_layout(barmode="stack")
+                    st.plotly_chart(style_fig(fig_fv, "", "ARS"), use_container_width=True)
+                else:
+                    st.info("Cargá tus primeros ingresos y gastos para ver esta comparación.")
+
             ui.render_section_header(
-                "¿Cuánto se va en fijos y cuánto te queda libre?",
-                "Gastos fijos vs. variables",
-                "Los **gastos fijos** (alquiler, expensas, internet) ya están comprometidos antes de empezar el mes. "
-                "Compararlos contra la línea verde (tu ingreso) te muestra cuánto margen real tenés para el resto.",
+                f"Tus límites del mes ({pd.to_datetime(mes_actual).strftime('%m/%Y')})",
+                "Control de presupuestos",
+                "Definí un tope mensual para cada rubro y te avisamos en amarillo cuando superás el **80%** "
+                "y en rojo cuando pasás el **100%**.",
             )
-            if not fijos_df.empty:
-                fijos_df["mes_label"] = pd.to_datetime(fijos_df["mes"]).dt.strftime("%Y-%m")
-                fig_fv = go.Figure()
-                fig_fv.add_trace(
-                    go.Bar(name="Gastos fijos", x=fijos_df["mes_label"], y=fijos_df["gasto_fijo"], marker_color="#1D4ED8")
-                )
-                fig_fv.add_trace(
-                    go.Bar(name="Gastos variables", x=fijos_df["mes_label"], y=fijos_df["gasto_variable"], marker_color="#38BDF8")
-                )
-                fig_fv.add_trace(
-                    go.Scatter(
-                        name="Tu ingreso",
-                        x=fijos_df["mes_label"],
-                        y=fijos_df["ingreso_total"],
-                        mode="lines+markers",
-                        line=dict(color="#22C55E", width=3),
+            if not presup_df.empty:
+                for _, row in presup_df.iterrows():
+                    pct = float(row["pct_consumido"])
+                    estado = row["estado_alerta"]
+                    icono = "🔴" if estado == "EXCEDIDO" else ("🟡" if estado == "PROXIMO_AL_LIMITE" else "🟢")
+                    restante = float(row["monto_restante"])
+                    texto_estado = (
+                        f"Te pasaste por {ui.fmt_ars(abs(restante))}"
+                        if restante < 0
+                        else f"Te quedan {ui.fmt_ars(restante)}"
                     )
-                )
-                fig_fv.update_layout(barmode="stack")
-                st.plotly_chart(style_fig(fig_fv, "", "ARS"), use_container_width=True)
+                    p_col1, p_col2 = st.columns([3, 1])
+                    with p_col1:
+                        st.write(
+                            f"{icono} **{row['categoria']}** — {ui.fmt_ars(row['monto_gastado'])} de {ui.fmt_ars(row['monto_tope'])} ({pct:.0f}%)"
+                        )
+                        st.progress(min(pct / 100.0, 1.0))
+                    with p_col2:
+                        st.caption(texto_estado)
             else:
-                st.info("Cargá tus primeros ingresos y gastos para ver esta comparación.")
-
-        ui.render_section_header(
-            f"Tus límites del mes ({pd.to_datetime(mes_actual).strftime('%m/%Y')})",
-            "Control de presupuestos",
-            "Definí un tope mensual para cada rubro y te avisamos en amarillo cuando superás el **80%** "
-            "y en rojo cuando pasás el **100%**.",
-        )
-        if not presup_df.empty:
-            for _, row in presup_df.iterrows():
-                pct = float(row["pct_consumido"])
-                estado = row["estado_alerta"]
-                icono = "🔴" if estado == "EXCEDIDO" else ("🟡" if estado == "PROXIMO_AL_LIMITE" else "🟢")
-                restante = float(row["monto_restante"])
-                texto_estado = (
-                    f"Te pasaste por {ui.fmt_ars(abs(restante))}"
-                    if restante < 0
-                    else f"Te quedan {ui.fmt_ars(restante)}"
-                )
-                p_col1, p_col2 = st.columns([3, 1])
-                with p_col1:
-                    st.write(
-                        f"{icono} **{row['categoria']}** — {ui.fmt_ars(row['monto_gastado'])} de {ui.fmt_ars(row['monto_tope'])} ({pct:.0f}%)"
-                    )
-                    st.progress(min(pct / 100.0, 1.0))
-                with p_col2:
-                    st.caption(texto_estado)
-        else:
-            st.info("Todavía no definiste límites mensuales. Podés cargarlos en 'Cargar movimientos'.")
+                st.info("Todavía no definiste límites mensuales. Podés cargarlos en 'Cargar movimientos'.")
 
     with tab_habitos:
         ui.render_section_header(
-            "Gasto hormiga: lo chico que se acumula",
+            "¿Hasta qué monto considerás un gasto hormiga?",
             "¿Qué es el gasto hormiga y por qué conviene frenarlo?",
             "Son compras prescindibles de monto bajo que se repiten varias veces al mes "
             "(café al paso, kiosco, delivery). Como cada una parece barata, pasan desapercibidas, "
             "pero al año pueden sumar el equivalente a uno o varios sueldos.\n\n"
             "Mové el control para ajustar cuánto dinero por compra considerás gasto hormiga.",
+            etiqueta_ayuda="¿Qué es un gasto hormiga?",
         )
 
         val_col, ctrl_col = st.columns([0.42, 0.58], vertical_alignment="center")
@@ -519,9 +565,6 @@ def main() -> None:
         sub_gasto, sub_ingreso, sub_csv, sub_catalogos = st.tabs(
             ["Nuevo gasto", "Nuevo ingreso", "Importar CSV", "Rubros, inflación (IPC) y límites"]
         )
-
-        cats_activas = repo.get_categorias(solo_activas=True)
-        mps_activos = repo.get_medios_pago(solo_activos=True)
 
         with sub_gasto:
             with st.form("form_nuevo_gasto", clear_on_submit=True):
