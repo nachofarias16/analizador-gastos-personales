@@ -1,6 +1,8 @@
+from datetime import date
 import re
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 
 def fmt_ars(valor: float | None, decimales: int = 0) -> str:
@@ -47,19 +49,118 @@ def parse_monto_libre(texto: str) -> float | None:
     return valor if valor > 0 else None
 
 
-def formatear_input_miles(state_key: str) -> None:
-    raw = str(st.session_state.get(state_key, ""))
-    val = parse_monto_libre(raw)
-    if val is not None:
-        st.session_state[state_key] = fmt_miles(val)
+def inject_live_thousands_formatter() -> None:
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent.document;
+            const nativeSetter = Object.getOwnPropertyDescriptor(
+                window.parent.HTMLInputElement.prototype, "value"
+            ).set;
+
+            function formatDigits(raw) {
+                const digits = raw.replace(/\\D/g, "");
+                if (!digits) return "";
+                return digits.replace(/\\B(?=(\\d{3})+(?!\\d))/g, ".");
+            }
+
+            function bindInputs() {
+                const inputs = doc.querySelectorAll(
+                    'input[placeholder*="1.500.000"], input[placeholder*="15.000"], input[placeholder*="150.000"]'
+                );
+                inputs.forEach((el) => {
+                    if (el.dataset.milesBound === "1") return;
+                    el.dataset.milesBound = "1";
+                    el.addEventListener("input", () => {
+                        const prev = el.value;
+                        const selEnd = el.selectionEnd || prev.length;
+                        const digitsBefore = prev.slice(0, selEnd).replace(/\\D/g, "").length;
+                        const formatted = formatDigits(prev);
+                        if (formatted === prev) return;
+                        nativeSetter.call(el, formatted);
+                        el.dispatchEvent(new Event("input", { bubbles: true }));
+                        let pos = 0, seen = 0;
+                        while (pos < formatted.length && seen < digitsBefore) {
+                            if (/\\d/.test(formatted[pos])) seen++;
+                            pos++;
+                        }
+                        el.setSelectionRange(pos, pos);
+                    });
+                });
+            }
+
+            bindInputs();
+            if (!window.parent.__milesObserver) {
+                const obs = new MutationObserver(bindInputs);
+                obs.observe(doc.body, { childList: true, subtree: true });
+                window.parent.__milesObserver = obs;
+            }
+        })();
+        </script>
+        """,
+        height=0,
+    )
 
 
-def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str, etiqueta_ayuda: str = "?") -> None:
-    col_t, col_q = st.columns([0.82, 0.18], vertical_alignment="center")
+def render_hormiga_clickable_heading() -> None:
+    st.markdown(
+        """
+        <style>
+            details.hormiga-inline summary {
+                list-style: none;
+                cursor: pointer;
+                font-size: 1.15rem;
+                font-weight: 600;
+                color: #F8FAFC;
+                line-height: 1.45;
+                margin-bottom: 6px;
+            }
+            details.hormiga-inline summary::-webkit-details-marker { display: none; }
+            details.hormiga-inline .term-chip {
+                color: #60A5FA;
+                background: rgba(59, 130, 246, 0.14);
+                border-bottom: 1.5px dashed #60A5FA;
+                border-radius: 6px;
+                padding: 1px 7px;
+                transition: background 0.15s ease;
+            }
+            details.hormiga-inline summary:hover .term-chip {
+                background: rgba(59, 130, 246, 0.28);
+            }
+            details.hormiga-inline .term-explanation {
+                background: rgba(15, 23, 42, 0.85);
+                border: 1px solid rgba(59, 130, 246, 0.35);
+                border-radius: 10px;
+                padding: 12px 14px;
+                margin: 8px 0 12px 0;
+                font-size: 0.88rem;
+                color: #CBD5E1;
+                line-height: 1.5;
+            }
+        </style>
+        <details class="hormiga-inline">
+            <summary>
+                ¿Hasta qué monto considerás un <span class="term-chip">gasto hormiga</span>?
+            </summary>
+            <div class="term-explanation">
+                <strong style="color:#F8FAFC;">¿Qué es y por qué conviene frenarlo?</strong><br>
+                Son compras chicas y repetidas que parecen inofensivas (café al paso, kiosco, delivery).
+                Cada una cuesta poco, pero sumadas todo el mes y el año pueden llevarse una gran parte de tu sueldo.<br><br>
+                Viene en <strong>2% de tu ingreso</strong> para que no quede viejo con la inflación, pero podés ajustarlo abajo.
+            </div>
+        </details>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str) -> None:
+    col_t, col_q = st.columns([0.92, 0.08], vertical_alignment="center")
     with col_t:
         st.subheader(titulo)
     with col_q:
-        with st.popover(etiqueta_ayuda):
+        with st.popover("?"):
             st.markdown(f"**{ayuda_titulo}**")
             st.markdown(ayuda_texto)
 
@@ -82,8 +183,66 @@ def render_hormiga_valor_card(monto_pesos: float, porcentaje: float) -> None:
                 {fmt_ars(monto_pesos)}
             </div>
             <div style="font-size: 0.85rem; color: #93C5FD;">
-                equivale al {porcentaje:.2f}% de tu sueldo
+                {porcentaje:.2f}% de tu sueldo mensual
             </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_balance_hero(
+    saldo_disponible: float | None,
+    ingreso_mes: float,
+    gastado_mes: float,
+    dias_restantes: int,
+    saldo_proyectado: float | None = None,
+    ingreso_estimado: bool = False,
+) -> None:
+    if saldo_disponible is None or ingreso_mes <= 0:
+        titulo_monto = "Cargá tu ingreso del mes"
+        sub = "Con tu ingreso registrado te mostramos cuánta plata te queda disponible para llegar a fin de mes."
+        borde = "rgba(148,163,184,0.3)"
+        color_monto = "#F8FAFC"
+    elif saldo_disponible >= 0:
+        titulo_monto = fmt_ars(saldo_disponible)
+        sub = f"disponibles este mes · llevás gastados {fmt_ars(gastado_mes)} de {fmt_ars(ingreso_mes)}"
+        borde = "rgba(34,197,94,0.45)"
+        color_monto = "#F8FAFC"
+    else:
+        titulo_monto = f"- {fmt_ars(abs(saldo_disponible))}"
+        sub = f"gastaste {fmt_ars(gastado_mes)} frente a un ingreso de {fmt_ars(ingreso_mes)}"
+        borde = "rgba(239,68,68,0.5)"
+        color_monto = "#FCA5A5"
+
+    linea_proy = ""
+    if saldo_proyectado is not None and ingreso_mes > 0:
+        if saldo_proyectado >= 0:
+            linea_proy = f"A este ritmo cerrarías el mes con <strong>{fmt_ars(saldo_proyectado)}</strong> a favor."
+        else:
+            linea_proy = f"A este ritmo te faltarían <strong>{fmt_ars(abs(saldo_proyectado))}</strong> para cubrir el cierre del mes."
+        if ingreso_estimado:
+            linea_proy += " (Estimado con tu ingreso del mes anterior)."
+
+    st.markdown(
+        f"""
+        <div style="
+            background: linear-gradient(135deg, rgba(30,41,59,0.92), rgba(15,23,42,0.98));
+            border: 1px solid {borde};
+            border-radius: 18px;
+            padding: 26px 28px;
+            margin-bottom: 16px;
+        ">
+            <div style="font-size: 0.85rem; color: #94A3B8; letter-spacing: 0.02em;">
+                Plata disponible para llegar a fin de mes
+            </div>
+            <div style="font-size: 2.75rem; font-weight: 800; color: {color_monto}; line-height: 1.15; margin: 6px 0 8px 0;">
+                {titulo_monto}
+            </div>
+            <div style="font-size: 0.96rem; color: #CBD5E1;">
+                {sub}
+            </div>
+            {f'<div style="font-size: 0.88rem; color: #94A3B8; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(148,163,184,0.15);">{linea_proy}</div>' if linea_proy else ''}
         </div>
         """,
         unsafe_allow_html=True,
@@ -94,11 +253,11 @@ def _streak_tier(dias: int) -> dict:
     if dias <= 0:
         return {
             "nivel": "Sin racha activa",
-            "mensaje": "Hoy arrancás de cero. Cada día sin gastos prescindibles prende la llama.",
+            "mensaje": "Cada día sin gastos prescindibles prende tu llama.",
             "outer": "#64748B",
             "inner": "#94A3B8",
             "glow": "rgba(100,116,139,0.18)",
-            "size": 44,
+            "size": 42,
             "next_target": 1,
             "next_label": "1 día para prender tu primera chispa",
             "base": 0,
@@ -110,7 +269,7 @@ def _streak_tier(dias: int) -> dict:
             "outer": "#F59E0B",
             "inner": "#FDE68A",
             "glow": "rgba(245,158,11,0.28)",
-            "size": 52,
+            "size": 50,
             "next_target": 3,
             "next_label": f"Faltan {3 - dias} días para pasar a llama naranja",
             "base": 0,
@@ -118,11 +277,11 @@ def _streak_tier(dias: int) -> dict:
     if dias < 7:
         return {
             "nivel": "Llama en marcha",
-            "mensaje": "Buen ritmo. Estás construyendo el hábito de frenar gastos evitables.",
+            "mensaje": "Buen ritmo cuidando tus gastos evitables.",
             "outer": "#F97316",
             "inner": "#FED7AA",
             "glow": "rgba(249,115,22,0.34)",
-            "size": 60,
+            "size": 58,
             "next_target": 7,
             "next_label": f"Faltan {7 - dias} días para la llama roja (1 semana)",
             "base": 3,
@@ -134,7 +293,7 @@ def _streak_tier(dias: int) -> dict:
             "outer": "#EF4444",
             "inner": "#FECACA",
             "glow": "rgba(239,68,68,0.38)",
-            "size": 68,
+            "size": 66,
             "next_target": 14,
             "next_label": f"Faltan {14 - dias} días para la llama violeta (2 semanas)",
             "base": 7,
@@ -146,18 +305,18 @@ def _streak_tier(dias: int) -> dict:
             "outer": "#A855F7",
             "inner": "#F5D0FE",
             "glow": "rgba(168,85,247,0.42)",
-            "size": 74,
+            "size": 72,
             "next_target": 30,
             "next_label": f"Faltan {30 - dias} días para la llama azul (1 mes)",
             "base": 14,
         }
     return {
         "nivel": "Llama azul (1 mes+)",
-        "mensaje": "Nivel máximo alcanzado. Llevás un mes o más sin gastos prescindibles.",
+        "mensaje": "Nivel máximo alcanzado: un mes o más sin gastos prescindibles.",
         "outer": "#06B6D4",
         "inner": "#CFFAFE",
         "glow": "rgba(6,182,212,0.45)",
-        "size": 82,
+        "size": 80,
         "next_target": dias,
         "next_label": "Nivel máximo desbloqueado",
         "base": 30,
@@ -191,26 +350,25 @@ def render_streak_card(
     record_str = f"{mejor_racha} días"
     if inicio_mejor and fin_mejor:
         record_str += f" ({inicio_mejor} al {fin_mejor})"
-    ultimo_str = str(ultimo_prescindible) if ultimo_prescindible else "Ninguno en el período"
 
     html = f"""
     <div style="
-        background: linear-gradient(135deg, rgba(30,41,59,0.95), rgba(15,23,42,0.98));
+        background: rgba(30,41,59,0.72);
         border: 1px solid {tier['outer']};
-        box-shadow: 0 0 24px {tier['glow']};
+        box-shadow: 0 0 18px {tier['glow']};
         border-radius: 16px;
-        padding: 20px 24px;
+        padding: 18px 22px;
         display: flex;
         align-items: center;
-        gap: 22px;
-        margin-bottom: 14px;
+        gap: 20px;
+        margin-bottom: 16px;
     ">
-        <div style="display:flex; align-items:center; justify-content:center; min-width:84px;">
+        <div style="display:flex; align-items:center; justify-content:center; min-width:80px;">
             {svg}
         </div>
         <div style="flex: 1;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <span style="font-size: 1.75rem; font-weight: 700; color: #F8FAFC;">
+                <span style="font-size: 1.45rem; font-weight: 700; color: #F8FAFC;">
                     {racha_actual} {'día' if racha_actual == 1 else 'días'} sin gastos prescindibles
                 </span>
                 <span style="
@@ -219,19 +377,19 @@ def render_streak_card(
                     border: 1px solid {tier['outer']};
                     border-radius: 999px;
                     padding: 2px 10px;
-                    font-size: 0.78rem;
+                    font-size: 0.76rem;
                     font-weight: 600;
                 ">{tier['nivel']}</span>
             </div>
-            <p style="margin: 6px 0 10px 0; color: #CBD5E1; font-size: 0.94rem;">
+            <p style="margin: 5px 0 9px 0; color: #CBD5E1; font-size: 0.9rem;">
                 {tier['mensaje']}
             </p>
-            <div style="background: rgba(148,163,184,0.2); border-radius: 999px; height: 8px; overflow: hidden; margin-bottom: 8px;">
+            <div style="background: rgba(148,163,184,0.2); border-radius: 999px; height: 7px; overflow: hidden; margin-bottom: 7px;">
                 <div style="width: {progreso}%; height: 100%; background: {tier['outer']}; border-radius: 999px;"></div>
             </div>
-            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size: 0.82rem; color: #94A3B8;">
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size: 0.8rem; color: #94A3B8;">
                 <span>{tier['next_label']}</span>
-                <span>Mejor racha: <strong style="color:#E2E8F0;">{record_str}</strong> · Último prescindible: {ultimo_str}</span>
+                <span>Mejor racha: <strong style="color:#E2E8F0;">{record_str}</strong></span>
             </div>
         </div>
     </div>
@@ -288,7 +446,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
 
         if not usuarios_df.empty:
             st.divider()
-            st.caption("¿Querés explorar primero con 6 meses de datos cargados?")
+            st.caption("¿Querés explorar primero con 6 meses de datos de ejemplo?")
             cols = st.columns(min(len(usuarios_df), 2))
             for idx, (_, row) in enumerate(usuarios_df.head(2).iterrows()):
                 if cols[idx].button(
@@ -326,19 +484,11 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
 
     elif paso == 3:
         st.markdown("#### ¿Cuánto ganás por mes aproximadamente?")
-        if "ob_sueldo_input" not in st.session_state:
-            st.session_state["ob_sueldo_input"] = st.session_state.get("ob_sueldo_txt", "")
-
         sueldo_in = st.text_input(
-            "Ingreso mensual en pesos (ARS)",
-            key="ob_sueldo_input",
+            "Ingreso mensual (ARS)",
+            value=st.session_state.get("ob_sueldo_txt", ""),
             placeholder="Ej. 1.500.000",
-            on_change=formatear_input_miles,
-            args=("ob_sueldo_input",),
         )
-        sueldo_preview = parse_monto_libre(sueldo_in)
-        if sueldo_preview is not None and "." not in sueldo_in:
-            st.caption(f"Ingresado: **{fmt_ars(sueldo_preview)}**")
 
         horas_in = st.text_input(
             "¿Cuántas horas trabajás por semana?",
@@ -375,14 +525,8 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
                 st.rerun()
 
     elif paso == 4:
-        st.markdown("#### ¿Hasta qué monto considerás un gasto hormiga?")
-        with st.popover("¿Qué es un gasto hormiga?"):
-            st.markdown("**¿Qué es el gasto hormiga y por qué conviene frenarlo?**")
-            st.markdown(
-                "Son compras chicas y repetidas que parecen inofensivas (café al paso, kiosco, delivery). "
-                "Cada una cuesta poco, pero sumadas todo el mes y el año terminan llevándose una gran parte de tu sueldo.\n\n"
-                "Arranca en **2% de tu ingreso** para que no quede viejo con la inflación, pero podés mover el control al monto que te parezca."
-            )
+        render_hormiga_clickable_heading()
+        st.caption("Tocá las palabras resaltadas arriba si querés saber qué es.")
 
         sueldo_val = float(st.session_state.get("ob_sueldo_val", 1500000.0))
         hormiga_pct = st.session_state.get("ob_hormiga_pct", 2.0)
@@ -399,7 +543,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
         st.session_state["ob_hormiga_pct"] = hormiga_pct
 
         render_hormiga_valor_card(sueldo_val * (hormiga_pct / 100.0), hormiga_pct)
-        st.caption("Si repetís compras prescindibles de este monto o menos, te avisamos cuánto te suman al mes y al año.")
+        st.caption("Cualquier compra prescindible repetida de este monto o menos se marcará como gasto hormiga.")
 
         c_back, c_finish = st.columns(2)
         if c_back.button("←  Volver", use_container_width=True):
@@ -420,10 +564,31 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
                 "ob_email",
                 "ob_nombre",
                 "ob_sueldo_txt",
-                "ob_sueldo_input",
                 "ob_horas_txt",
                 "ob_sueldo_val",
                 "ob_horas_val",
             ):
                 st.session_state.pop(k, None)
+            st.rerun()
+
+
+@st.dialog("Registrar gasto", width="small")
+def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_activos: pd.DataFrame, repo) -> None:
+    g_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
+    g_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
+
+    g_monto_txt = st.text_input("¿Cuánto gastaste? (ARS)", placeholder="Ej. 15.000")
+    c1, c2 = st.columns(2)
+    g_cat = c1.selectbox("Rubro", list(g_cat_map.keys()))
+    g_mp = c2.selectbox("Medio de pago", list(g_mp_map.keys()))
+    g_fecha = st.date_input("Fecha", value=date.today())
+    g_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Supermercado o café")
+
+    if st.button("Guardar gasto", type="primary", use_container_width=True):
+        g_monto = parse_monto_libre(g_monto_txt)
+        if g_monto is None:
+            st.error("Ingresá un monto válido mayor a 0.")
+        else:
+            repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
+            st.session_state["abrir_nuevo_gasto"] = False
             st.rerun()

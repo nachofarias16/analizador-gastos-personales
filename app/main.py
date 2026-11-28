@@ -40,6 +40,8 @@ def style_fig(fig: go.Figure, title: str, yaxis_title: str = "") -> go.Figure:
 
 
 def main() -> None:
+    ui.inject_live_thousands_formatter()
+
     try:
         usuarios_df = repo.get_usuarios()
     except Exception as exc:
@@ -50,6 +52,8 @@ def main() -> None:
         st.session_state["mostrar_onboarding"] = True
     if "ob_step" not in st.session_state:
         st.session_state["ob_step"] = 1
+    if "modo_vista" not in st.session_state:
+        st.session_state["modo_vista"] = "Inicio"
     if "usuario_id" not in st.session_state and not usuarios_df.empty:
         st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
 
@@ -98,31 +102,40 @@ def main() -> None:
             st.rerun()
 
         st.divider()
-        st.subheader("Período y filtros")
-        min_f, max_f = repo.get_rango_fechas_usuario(usuario_id)
-        fecha_desde = st.date_input("Desde", value=min_f, min_value=date(2020, 1, 1), max_value=max_f)
-        fecha_hasta = st.date_input("Hasta", value=max_f, min_value=fecha_desde, max_value=date(2030, 12, 31))
+        modo = st.radio(
+            "Vista",
+            options=["Inicio", "Estadísticas detalladas", "Cargar y configurar"],
+            index=["Inicio", "Estadísticas detalladas", "Cargar y configurar"].index(
+                st.session_state["modo_vista"]
+            ),
+        )
+        st.session_state["modo_vista"] = modo
 
+        min_f, max_f = repo.get_rango_fechas_usuario(usuario_id)
+        fecha_desde, fecha_hasta = min_f, max_f
         categorias_df = repo.get_categorias(solo_activas=False)
         todas_cats = list(categorias_df["nombre"])
-        cats_seleccionadas = st.multiselect(
-            "Filtrar rubros (horas y compras inusuales)",
-            options=todas_cats,
-            default=todas_cats,
-        )
+        cats_seleccionadas = todas_cats
+        umbral_z = 2.0
+        hormiga_freq = 4
 
-        st.divider()
-        st.subheader("Sensibilidad de alertas")
-        nivel_anom = st.select_slider(
-            "Compras fuera de lo común",
-            options=["Relajada", "Normal", "Estricta"],
-            value="Normal",
-        )
-        umbral_z = {"Relajada": 2.5, "Normal": 2.0, "Estricta": 1.5}[nivel_anom]
-        hormiga_freq = st.slider("Compras mínimas al mes (gasto hormiga)", 2, 10, 4, 1)
-
-    st.title(f"Hola, {usuario_nombre}")
-    st.caption("Resumen simple de tus gastos en pesos, tu tiempo de trabajo y tus hábitos de consumo.")
+        if modo == "Estadísticas detalladas":
+            st.divider()
+            st.subheader("Filtros de análisis")
+            fecha_desde = st.date_input("Desde", value=min_f, min_value=date(2020, 1, 1), max_value=max_f)
+            fecha_hasta = st.date_input("Hasta", value=max_f, min_value=fecha_desde, max_value=date(2030, 12, 31))
+            cats_seleccionadas = st.multiselect(
+                "Rubros",
+                options=todas_cats,
+                default=todas_cats,
+            )
+            nivel_anom = st.select_slider(
+                "Sensibilidad de compras inusuales",
+                options=["Relajada", "Normal", "Estricta"],
+                value="Normal",
+            )
+            umbral_z = {"Relajada": 2.5, "Normal": 2.0, "Estricta": 1.5}[nivel_anom]
+            hormiga_freq = st.slider("Compras mínimas al mes (hormiga)", 2, 10, 4, 1)
 
     meses_disp = repo.get_meses_disponibles(usuario_id)
     mes_actual = meses_disp[0] if meses_disp else date.today().replace(day=1)
@@ -130,141 +143,122 @@ def main() -> None:
     cats_activas = repo.get_categorias(solo_activas=True)
     mps_activos = repo.get_medios_pago(solo_activos=True)
 
-    tab_resumen, tab_habitos, tab_horas, tab_gestion = st.tabs(
-        ["Tu mes hoy", "Gasto hormiga y hábitos", "Horas de trabajo y alertas", "Cargar movimientos"]
-    )
+    if st.session_state.get("abrir_nuevo_gasto"):
+        st.session_state["abrir_nuevo_gasto"] = False
+        ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
 
-    with tab_resumen:
-        real_df = repo.get_gasto_real_vs_nominal(usuario_id, fecha_desde, fecha_hasta)
-        fijos_df = repo.get_fijos_vs_variables(usuario_id, fecha_desde, fecha_hasta)
+    if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, fecha_desde, fecha_hasta)
+        horas_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
         presup_df = repo.get_alertas_presupuesto(usuario_id, mes_actual)
-        horas_ref_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
 
-        if real_df.empty and horas_ref_df.empty:
-            vh_ini = ingreso_ref / (horas_sem_guardadas * 4.33) if ingreso_ref > 0 else 0
-            st.info(
-                f"Tu perfil ya está listo. Con tu ingreso de **{ui.fmt_ars(ingreso_ref)}** "
-                f"tu hora de trabajo vale **{ui.fmt_ars(vh_ini)}**. Cargá tu primer gasto abajo "
-                f"(o subí un CSV en la pestaña *Cargar movimientos*) para ver tus estadísticas."
+        head_izq, head_der = st.columns([0.65, 0.35], vertical_alignment="center")
+        with head_izq:
+            st.title(f"Hola, {usuario_nombre}")
+        with head_der:
+            b_gasto, b_stats = st.columns(2)
+            if b_gasto.button("+ Registrar gasto", type="primary", use_container_width=True):
+                st.session_state["abrir_nuevo_gasto"] = True
+                st.rerun()
+            if b_stats.button("Ver estadísticas", use_container_width=True):
+                st.session_state["modo_vista"] = "Estadísticas detalladas"
+                st.rerun()
+
+        if not proy_df.empty:
+            p = proy_df.iloc[0]
+            gastado_mes = float(p["fijos_pagados"]) + float(p["variable_acumulado"])
+            ing_mes = float(p["ingreso_referencia"]) if pd.notna(p["ingreso_referencia"]) else 0.0
+            saldo_disp = ing_mes - gastado_mes if ing_mes > 0 else None
+            dias_rest = max(int(p["dias_del_mes"]) - int(p["dias_transcurridos"]), 0)
+            saldo_proy = float(p["saldo_proyectado"]) if pd.notna(p["saldo_proyectado"]) else None
+            ui.render_balance_hero(
+                saldo_disponible=saldo_disp,
+                ingreso_mes=ing_mes,
+                gastado_mes=gastado_mes,
+                dias_restantes=dias_rest,
+                saldo_proyectado=saldo_proy,
+                ingreso_estimado=bool(p["ingreso_es_estimado"]),
             )
-            with st.container(border=True):
-                st.markdown("#### Cargá tu primer gasto")
-                with st.form("form_primer_gasto", clear_on_submit=True):
-                    fg1, fg2 = st.columns(2)
-                    fg_fecha = fg1.date_input("Fecha", value=date.today())
-                    fg_monto_txt = fg2.text_input("Monto (ARS)", placeholder="Ej. 15.000")
-                    fg_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
-                    fg_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
-                    fg_cat = fg1.selectbox("Rubro", list(fg_cat_map.keys()))
-                    fg_mp = fg2.selectbox("Medio de pago", list(fg_mp_map.keys()))
-                    fg_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Alquiler, supermercado o café")
-                    if st.form_submit_button("Guardar primer gasto", type="primary"):
-                        fg_monto = ui.parse_monto_libre(fg_monto_txt)
-                        if fg_monto is None:
-                            st.error("Ingresá un monto válido mayor a 0.")
-                        else:
-                            repo.insert_gasto(usuario_id, fg_cat_map[fg_cat], fg_mp_map[fg_mp], fg_monto, fg_fecha, fg_desc)
-                            st.success("Gasto guardado.")
-                            st.rerun()
         else:
-            ui.render_section_header(
-                "Tu racha sin gastos prescindibles",
-                "¿Cómo funciona el fueguito?",
-                "Cuenta cuántos días seguidos pasaste sin comprar en rubros prescindibles "
-                "(como delivery, café al paso, kiosco o salidas).\n\n"
-                "- **0 días:** llama apagada\n"
-                "- **1 a 2 días:** chispa ámbar\n"
-                "- **3 a 6 días:** llama naranja\n"
-                "- **1 semana (7–13 días):** llama roja\n"
-                "- **2 semanas (14–29 días):** llama violeta\n"
-                "- **1 mes o más (30+ días):** llama azul",
+            ui.render_balance_hero(
+                saldo_disponible=ingreso_ref if ingreso_ref > 0 else None,
+                ingreso_mes=ingreso_ref,
+                gastado_mes=0.0,
+                dias_restantes=30,
             )
-            if not rachas_df.empty:
-                r = rachas_df.iloc[0]
-                ui.render_streak_card(
-                    racha_actual=int(r["racha_actual_dias"]),
-                    mejor_racha=int(r["mejor_racha_dias"]),
-                    inicio_mejor=r["inicio_mejor_racha"],
-                    fin_mejor=r["fin_mejor_racha"],
-                    ultimo_prescindible=r["ultimo_gasto_prescindible"],
+
+        if not rachas_df.empty:
+            r = rachas_df.iloc[0]
+            ui.render_streak_card(
+                racha_actual=int(r["racha_actual_dias"]),
+                mejor_racha=int(r["mejor_racha_dias"]),
+                inicio_mejor=r["inicio_mejor_racha"],
+                fin_mejor=r["fin_mejor_racha"],
+                ultimo_prescindible=r["ultimo_gasto_prescindible"],
+            )
+        else:
+            ui.render_streak_card(0, 0)
+
+        col_movs, col_lim = st.columns([0.62, 0.38])
+        with col_movs:
+            st.subheader("Últimos gastos")
+            if not horas_df.empty:
+                ultimos = horas_df.head(6).copy()
+                ultimos["Monto"] = ultimos["monto"].apply(ui.fmt_ars)
+                ultimos["En tu tiempo"] = ultimos["horas_trabajo"].apply(ui.fmt_horas)
+                st.dataframe(
+                    ultimos[["fecha", "categoria", "descripcion", "Monto", "En tu tiempo"]].rename(
+                        columns={"fecha": "Fecha", "categoria": "Rubro", "descripcion": "Detalle"}
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
                 )
             else:
-                ui.render_streak_card(0, 0)
+                with st.container(border=True):
+                    st.write("Todavía no registraste gastos. Tocá **+ Registrar gasto** arriba para cargar el primero o importá un CSV desde *Cargar y configurar*.")
 
-            col1, col2, col3, col4 = st.columns(4)
-            if not real_df.empty:
-                ultimo = real_df.iloc[-1]
-                delta_real = (
-                    f"{ultimo['variacion_real_pct']:+.1f}% vs mes anterior (sin inflación)"
-                    if pd.notna(ultimo["variacion_real_pct"])
-                    else None
-                )
-                col1.metric("Gastado el último mes", ui.fmt_ars(ultimo["gasto_nominal"]), delta_real)
+        with col_lim:
+            st.subheader("Límites del mes")
+            if not presup_df.empty:
+                for _, row in presup_df.iterrows():
+                    pct = float(row["pct_consumido"])
+                    restante = float(row["monto_restante"])
+                    estado = row["estado_alerta"]
+                    icono = "🔴" if estado == "EXCEDIDO" else ("🟡" if estado == "PROXIMO_AL_LIMITE" else "🟢")
+                    nota = (
+                        f"Pasado por {ui.fmt_ars(abs(restante))}"
+                        if restante < 0
+                        else f"Quedan {ui.fmt_ars(restante)}"
+                    )
+                    st.write(f"{icono} **{row['categoria']}** · {nota}")
+                    st.progress(min(pct / 100.0, 1.0))
             else:
-                col1.metric("Gastado el último mes", "-")
+                with st.container(border=True):
+                    st.write("Sin límites definidos todavía.")
+                    if st.button("Definir límites o cargar CSV", use_container_width=True):
+                        st.session_state["modo_vista"] = "Cargar y configurar"
+                        st.rerun()
 
-            if not horas_ref_df.empty and pd.notna(horas_ref_df.iloc[0]["valor_hora_aplicado"]):
-                vh = float(horas_ref_df.iloc[0]["valor_hora_aplicado"])
-                col2.metric("Valor de tu hora", ui.fmt_ars(vh))
-            elif ingreso_ref > 0:
-                col2.metric("Valor de tu hora (est.)", ui.fmt_ars(ingreso_ref / (horas_sem_guardadas * 4.33)))
-            else:
-                col2.metric("Valor de tu hora", "-")
+    elif modo == "Estadísticas detalladas":
+        st.title(f"Estadísticas de {usuario_nombre}")
+        st.caption("Análisis detallado sobre tus movimientos, inflación, gasto hormiga y horas de trabajo.")
 
-            if not fijos_df.empty and pd.notna(fijos_df.iloc[-1]["pct_fijos_ingreso"]):
-                ult_f = fijos_df.iloc[-1]
-                col3.metric(
-                    "Comprometido en fijos",
-                    f"{ult_f['pct_fijos_ingreso']:.0f}% del sueldo",
-                    ui.fmt_ars(ult_f["gasto_fijo"]),
-                )
-            else:
-                col3.metric("Comprometido en fijos", "-")
+        tab_resumen, tab_habitos, tab_horas = st.tabs(
+            ["Inflación y fijos", "Gasto hormiga y hábitos", "Horas de trabajo y alertas"]
+        )
 
-            if not proy_df.empty:
-                p = proy_df.iloc[0]
-                col4.metric(
-                    f"Cierre estimado ({pd.to_datetime(p['mes']).strftime('%m/%Y')})",
-                    ui.fmt_ars(p["gasto_total_proyectado"]),
-                    f"Saldo: {ui.fmt_ars(p['saldo_proyectado'])}",
-                )
-            else:
-                col4.metric("Cierre estimado", "-")
-
-            if not proy_df.empty:
-                p = proy_df.iloc[0]
-                alerta = p["estado_alerta"]
-                nota_est = (
-                    " (usando tu sueldo del mes anterior porque todavía no cargaste el de este mes)"
-                    if p["ingreso_es_estimado"]
-                    else ""
-                )
-                resumen_proy = (
-                    f"Al día {int(p['dias_transcurridos'])} de {int(p['dias_del_mes'])}, "
-                    f"venís gastando {ui.fmt_ars(p['ritmo_diario_variable'])} por día en variables. "
-                    f"Sumando tus fijos ({ui.fmt_ars(p['fijos_proyectados'])}), cerrarías el mes en "
-                    f"**{ui.fmt_ars(p['gasto_total_proyectado'])}** frente a un ingreso de "
-                    f"**{ui.fmt_ars(p['ingreso_referencia'])}**{nota_est}."
-                )
-                if alerta == "DEFICIT_PROYECTADO":
-                    st.error(f"A este ritmo no llegás a cubrir el mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
-                elif alerta == "MARGEN_AJUSTADO":
-                    st.warning(f"Venís con poco margen para fin de mes ({ui.fmt_ars(p['saldo_proyectado'])}). {resumen_proy}")
-                elif alerta == "OK":
-                    st.success(f"Venís bien encaminado: te quedarían {ui.fmt_ars(p['saldo_proyectado'])} al cierre. {resumen_proy}")
-                else:
-                    st.info("Cargá tu ingreso del mes en 'Cargar movimientos' para proyectar si llegás a fin de mes.")
+        with tab_resumen:
+            real_df = repo.get_gasto_real_vs_nominal(usuario_id, fecha_desde, fecha_hasta)
+            fijos_df = repo.get_fijos_vs_variables(usuario_id, fecha_desde, fecha_hasta)
 
             c_izq, c_der = st.columns(2)
             with c_izq:
                 ui.render_section_header(
                     "¿Gastaste más o solo subieron los precios?",
                     "Gasto real vs. gasto en pesos del momento",
-                    "Con inflación, gastar más pesos no siempre significa consumir más. "
-                    "La línea azul trae todos tus meses a **pesos de hoy** usando el IPC: "
-                    "si sube, realmente consumiste más; si baja, gastaste más pesos solo por los precios.",
+                    "La línea azul ajusta todos los meses por IPC a precios del último mes: "
+                    "si sube, consumiste más; si baja, solo subieron los precios.",
                 )
                 if not real_df.empty:
                     real_df["mes_label"] = pd.to_datetime(real_df["mes"]).dt.strftime("%Y-%m")
@@ -290,14 +284,13 @@ def main() -> None:
                     )
                     st.plotly_chart(style_fig(fig_ipc, "", "ARS"), use_container_width=True)
                 else:
-                    st.info("Todavía no hay gastos con datos de inflación en este período.")
+                    st.info("Sin gastos con datos de inflación en este período.")
 
             with c_der:
                 ui.render_section_header(
-                    "¿Cuánto se va en fijos y cuánto te queda libre?",
+                    "¿Cuánto se va en fijos y cuánto queda libre?",
                     "Gastos fijos vs. variables",
-                    "Los **gastos fijos** (alquiler, expensas, internet) ya están comprometidos antes de empezar el mes. "
-                    "Compararlos contra la línea verde (tu ingreso) te muestra cuánto margen real tenés para el resto.",
+                    "Los gastos fijos (alquiler, servicios, expensas) ya están comprometidos al empezar el mes.",
                 )
                 if not fijos_df.empty:
                     fijos_df["mes_label"] = pd.to_datetime(fijos_df["mes"]).dt.strftime("%Y-%m")
@@ -320,248 +313,158 @@ def main() -> None:
                     fig_fv.update_layout(barmode="stack")
                     st.plotly_chart(style_fig(fig_fv, "", "ARS"), use_container_width=True)
                 else:
-                    st.info("Cargá tus primeros ingresos y gastos para ver esta comparación.")
+                    st.info("Sin movimientos suficientes para graficar.")
 
-            ui.render_section_header(
-                f"Tus límites del mes ({pd.to_datetime(mes_actual).strftime('%m/%Y')})",
-                "Control de presupuestos",
-                "Definí un tope mensual para cada rubro y te avisamos en amarillo cuando superás el **80%** "
-                "y en rojo cuando pasás el **100%**.",
+        with tab_habitos:
+            ui.render_hormiga_clickable_heading()
+            val_col, ctrl_col = st.columns([0.42, 0.58], vertical_alignment="center")
+            with ctrl_col:
+                hormiga_pct_ui = st.slider(
+                    "Ajustá el límite (% de tu sueldo)",
+                    min_value=0.5,
+                    max_value=5.0,
+                    value=float(min(max(hormiga_guardada, 0.5), 5.0)),
+                    step=0.25,
+                    format="%.2f%%",
+                    key=f"slider_hormiga_{usuario_id}",
+                )
+                if st.button("Guardar este límite en mi perfil"):
+                    repo.update_preferencias_usuario(usuario_id, horas_sem_guardadas, hormiga_pct_ui)
+                    st.success("Límite guardado.")
+                    st.rerun()
+
+            with val_col:
+                if ingreso_ref > 0:
+                    ui.render_hormiga_valor_card(ingreso_ref * (hormiga_pct_ui / 100.0), hormiga_pct_ui)
+                else:
+                    st.info("Cargá tu ingreso mensual para ver el límite en pesos.")
+
+            hormiga_df = repo.get_gasto_hormiga(
+                usuario_id, fecha_desde, fecha_hasta, hormiga_pct_ui / 100.0, hormiga_freq
             )
-            if not presup_df.empty:
-                for _, row in presup_df.iterrows():
-                    pct = float(row["pct_consumido"])
-                    estado = row["estado_alerta"]
-                    icono = "🔴" if estado == "EXCEDIDO" else ("🟡" if estado == "PROXIMO_AL_LIMITE" else "🟢")
-                    restante = float(row["monto_restante"])
-                    texto_estado = (
-                        f"Te pasaste por {ui.fmt_ars(abs(restante))}"
-                        if restante < 0
-                        else f"Te quedan {ui.fmt_ars(restante)}"
+            if not hormiga_df.empty:
+                ultimo_mes_h = hormiga_df["mes"].max()
+                mes_reciente_h = float(hormiga_df[hormiga_df["mes"] == ultimo_mes_h]["acumulado_mensual"].sum())
+                st.write(
+                    f"El último mes sumaste **{ui.fmt_ars(mes_reciente_h)}** en gastos hormiga "
+                    f"(al año serían aproximadamente **{ui.fmt_ars(mes_reciente_h * 12)}**)."
+                )
+                hormiga_df["mes_label"] = pd.to_datetime(hormiga_df["mes"]).dt.strftime("%Y-%m")
+                fig_h = px.bar(
+                    hormiga_df,
+                    x="mes_label",
+                    y="acumulado_mensual",
+                    color="categoria",
+                    barmode="group",
+                    labels={"mes_label": "Mes", "acumulado_mensual": "Acumulado mensual (ARS)", "categoria": "Rubro"},
+                )
+                st.plotly_chart(style_fig(fig_h, "", "ARS"), use_container_width=True)
+            else:
+                st.success("No se detectaron gastos hormiga con este límite.")
+
+            st.divider()
+            est_df = repo.get_estacionalidad(usuario_id, fecha_desde, fecha_hasta)
+            c1, c2 = st.columns(2)
+            with c1:
+                ui.render_section_header(
+                    "¿Qué días de la semana gastás más?",
+                    "Patrón semanal",
+                    "Promedio de gasto variable por día de la semana.",
+                )
+                dow_df = est_df[est_df["dimension"] == "dia_semana"] if not est_df.empty else pd.DataFrame()
+                if not dow_df.empty:
+                    fig_dow = px.bar(
+                        dow_df,
+                        x="etiqueta",
+                        y="gasto_promedio_diario",
+                        color="gasto_promedio_diario",
+                        color_continuous_scale="Blues",
+                        labels={"etiqueta": "", "gasto_promedio_diario": "Promedio diario (ARS)"},
                     )
-                    p_col1, p_col2 = st.columns([3, 1])
-                    with p_col1:
-                        st.write(
-                            f"{icono} **{row['categoria']}** — {ui.fmt_ars(row['monto_gastado'])} de {ui.fmt_ars(row['monto_tope'])} ({pct:.0f}%)"
-                        )
-                        st.progress(min(pct / 100.0, 1.0))
-                    with p_col2:
-                        st.caption(texto_estado)
-            else:
-                st.info("Todavía no definiste límites mensuales. Podés cargarlos en 'Cargar movimientos'.")
+                    fig_dow.update_coloraxes(showscale=False)
+                    st.plotly_chart(style_fig(fig_dow, "", "ARS"), use_container_width=True)
 
-    with tab_habitos:
-        ui.render_section_header(
-            "¿Hasta qué monto considerás un gasto hormiga?",
-            "¿Qué es el gasto hormiga y por qué conviene frenarlo?",
-            "Son compras prescindibles de monto bajo que se repiten varias veces al mes "
-            "(café al paso, kiosco, delivery). Como cada una parece barata, pasan desapercibidas, "
-            "pero al año pueden sumar el equivalente a uno o varios sueldos.\n\n"
-            "Mové el control para ajustar cuánto dinero por compra considerás gasto hormiga.",
-            etiqueta_ayuda="¿Qué es un gasto hormiga?",
-        )
+            with c2:
+                ui.render_section_header(
+                    "¿Cuándo gastás más en el mes?",
+                    "Efecto día de cobro",
+                    "Compara el gasto diario de la semana posterior al cobro contra la última semana del mes.",
+                )
+                mom_df = est_df[est_df["dimension"] == "momento_mes"] if not est_df.empty else pd.DataFrame()
+                if not mom_df.empty:
+                    fig_mom = px.bar(
+                        mom_df,
+                        x="etiqueta",
+                        y="gasto_promedio_diario",
+                        text_auto=".0f",
+                        color="etiqueta",
+                        color_discrete_sequence=["#EF4444", "#3B82F6", "#10B981"],
+                        labels={"etiqueta": "", "gasto_promedio_diario": "Promedio diario (ARS)"},
+                    )
+                    fig_mom.update_layout(showlegend=False)
+                    st.plotly_chart(style_fig(fig_mom, "", "ARS"), use_container_width=True)
 
-        val_col, ctrl_col = st.columns([0.42, 0.58], vertical_alignment="center")
-        with ctrl_col:
-            hormiga_pct_ui = st.slider(
-                "Ajustá el límite (% de tu sueldo)",
-                min_value=0.5,
-                max_value=5.0,
-                value=float(min(max(hormiga_guardada, 0.5), 5.0)),
-                step=0.25,
-                format="%.2f%%",
-                key=f"slider_hormiga_{usuario_id}",
-            )
-            if st.button("Guardar este límite en mi perfil"):
-                repo.update_preferencias_usuario(usuario_id, horas_sem_guardadas, hormiga_pct_ui)
-                st.success("Límite guardado.")
-                st.rerun()
+        with tab_horas:
+            horas_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
+            anom_df = repo.get_gastos_anomalos(usuario_id, fecha_desde, fecha_hasta, umbral_z)
+            if not horas_df.empty and cats_seleccionadas:
+                horas_df = horas_df[horas_df["categoria"].isin(cats_seleccionadas)]
+            if not anom_df.empty and cats_seleccionadas:
+                anom_df = anom_df[anom_df["categoria"].isin(cats_seleccionadas)]
 
-        with val_col:
-            if ingreso_ref > 0:
-                ui.render_hormiga_valor_card(ingreso_ref * (hormiga_pct_ui / 100.0), hormiga_pct_ui)
-            else:
-                st.info("Cargá tu ingreso mensual para ver el límite en pesos.")
-
-        hormiga_df = repo.get_gasto_hormiga(
-            usuario_id, fecha_desde, fecha_hasta, hormiga_pct_ui / 100.0, hormiga_freq
-        )
-        if not hormiga_df.empty:
-            total_periodo_h = float(hormiga_df["acumulado_mensual"].sum())
-            ultimo_mes_h = hormiga_df["mes"].max()
-            mes_reciente_h = float(hormiga_df[hormiga_df["mes"] == ultimo_mes_h]["acumulado_mensual"].sum())
-            anual_est_h = mes_reciente_h * 12
-
-            hc1, hc2, hc3 = st.columns(3)
-            hc1.metric("Hormiga del último mes", ui.fmt_ars(mes_reciente_h))
-            hc2.metric("Si seguís así 1 año", ui.fmt_ars(anual_est_h))
-            hc3.metric("Total del período", ui.fmt_ars(total_periodo_h))
-
-            hormiga_df["mes_label"] = pd.to_datetime(hormiga_df["mes"]).dt.strftime("%Y-%m")
-            fig_h = px.bar(
-                hormiga_df,
-                x="mes_label",
-                y="acumulado_mensual",
-                color="categoria",
-                barmode="group",
-                labels={"mes_label": "Mes", "acumulado_mensual": "Acumulado mensual (ARS)", "categoria": "Rubro"},
-            )
-            st.plotly_chart(style_fig(fig_h, "Cuánto sumaron tus gastos hormiga cada mes", "ARS"), use_container_width=True)
-
-            tabla_h = hormiga_df[
-                ["mes_label", "categoria", "cantidad_compras", "ticket_promedio", "acumulado_mensual", "pct_ingreso_mensual", "proyeccion_anual"]
-            ].rename(
-                columns={
-                    "mes_label": "Mes",
-                    "categoria": "Rubro",
-                    "cantidad_compras": "Compras",
-                    "ticket_promedio": "Promedio por compra",
-                    "acumulado_mensual": "Total del mes",
-                    "pct_ingreso_mensual": "% de tu sueldo",
-                    "proyeccion_anual": "Proyección en 1 año",
-                }
-            )
-            st.dataframe(tabla_h, use_container_width=True, hide_index=True)
-        else:
-            st.success("No se detectaron gastos hormiga con este límite.")
-
-        st.divider()
-        est_df = repo.get_estacionalidad(usuario_id, fecha_desde, fecha_hasta)
-        c1, c2 = st.columns(2)
-        with c1:
             ui.render_section_header(
-                "¿Qué días de la semana gastás más?",
-                "Patrón semanal",
-                "Muestra tu promedio de gasto variable en cada día de la semana para identificar "
-                "si tus gastos se disparan los fines de semana o ciertos días puntuales.",
+                "¿Cuántas horas de tu trabajo costó cada rubro?",
+                "El precio en tiempo trabajado",
+                "Dividimos tu ingreso mensual por las horas trabajadas para expresar cada compra en horas reales.",
             )
-            dow_df = est_df[est_df["dimension"] == "dia_semana"] if not est_df.empty else pd.DataFrame()
-            if not dow_df.empty:
-                fig_dow = px.bar(
-                    dow_df,
-                    x="etiqueta",
-                    y="gasto_promedio_diario",
-                    color="gasto_promedio_diario",
-                    color_continuous_scale="Blues",
-                    labels={"etiqueta": "", "gasto_promedio_diario": "Promedio diario (ARS)"},
-                )
-                fig_dow.update_coloraxes(showscale=False)
-                st.plotly_chart(style_fig(fig_dow, "", "ARS"), use_container_width=True)
-            else:
-                st.info("Sin gastos variables suficientes para analizar por día.")
+            if not horas_df.empty:
+                if horas_df["es_estimado"].any():
+                    mes_ref = pd.to_datetime(
+                        horas_df[horas_df["es_estimado"]]["mes_ingreso_referencia"].iloc[0]
+                    ).strftime("%m/%Y")
+                    vh_ref = float(horas_df[horas_df["es_estimado"]]["valor_hora_aplicado"].iloc[0])
+                    st.info(
+                        f"Todavía no cargaste tu ingreso del último mes; usamos como referencia tu hora de {mes_ref} ({ui.fmt_ars(vh_ref)}/h)."
+                    )
 
-        with c2:
+                por_cat = (
+                    horas_df.groupby("categoria", as_index=False)["horas_trabajo"]
+                    .sum()
+                    .sort_values("horas_trabajo", ascending=True)
+                )
+                fig_hrs = px.bar(
+                    por_cat,
+                    x="horas_trabajo",
+                    y="categoria",
+                    orientation="h",
+                    color="horas_trabajo",
+                    color_continuous_scale="Teal",
+                    labels={"horas_trabajo": "Horas de trabajo", "categoria": ""},
+                )
+                fig_hrs.update_coloraxes(showscale=False)
+                st.plotly_chart(style_fig(fig_hrs, "", ""), use_container_width=True)
+            else:
+                st.info("No hay gastos para mostrar con los filtros elegidos.")
+
+            st.divider()
             ui.render_section_header(
-                "¿Cuándo gastás más en el mes?",
-                "Efecto día de cobro",
-                "Compara cuánto gastás por día durante los primeros 7 días después de cobrar "
-                "frente a la última semana del mes.",
+                "Compras fuera de lo común",
+                "Detección de gastos atípicos",
+                "Destaca compras muy por encima de tu promedio habitual dentro del mismo rubro.",
             )
-            mom_df = est_df[est_df["dimension"] == "momento_mes"] if not est_df.empty else pd.DataFrame()
-            if not mom_df.empty:
-                fig_mom = px.bar(
-                    mom_df,
-                    x="etiqueta",
-                    y="gasto_promedio_diario",
-                    text_auto=".0f",
-                    color="etiqueta",
-                    color_discrete_sequence=["#EF4444", "#3B82F6", "#10B981"],
-                    labels={"etiqueta": "", "gasto_promedio_diario": "Promedio diario (ARS)"},
-                )
-                fig_mom.update_layout(showlegend=False)
-                st.plotly_chart(style_fig(fig_mom, "", "ARS"), use_container_width=True)
+            if not anom_df.empty:
+                for _, row in anom_df.iterrows():
+                    veces = float(row["monto"]) / float(row["promedio_categoria"]) if row["promedio_categoria"] else 0
+                    st.warning(
+                        f"**{row['fecha']} · {row['categoria']}** — {row['descripcion'] or 'Sin detalle'}: "
+                        f"gastaste **{ui.fmt_ars(row['monto'])}** "
+                        f"({veces:.1f}x tu promedio habitual de {ui.fmt_ars(row['promedio_categoria'])})."
+                    )
             else:
-                st.info("Sin datos suficientes para comparar momentos del mes.")
+                st.success("No aparecieron compras fuera de lo común.")
 
-    with tab_horas:
-        horas_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
-        anom_df = repo.get_gastos_anomalos(usuario_id, fecha_desde, fecha_hasta, umbral_z)
-
-        if not horas_df.empty and cats_seleccionadas:
-            horas_df = horas_df[horas_df["categoria"].isin(cats_seleccionadas)]
-        if not anom_df.empty and cats_seleccionadas:
-            anom_df = anom_df[anom_df["categoria"].isin(cats_seleccionadas)]
-
-        ui.render_section_header(
-            "¿Cuántas horas de tu trabajo costó cada gasto?",
-            "El precio real en tiempo de vida",
-            "Dividimos tu ingreso mensual por las horas que trabajaste para saber cuánto vale tu hora. "
-            "Ver que una compra equivale a 5 horas de trabajo ayuda mucho más a decidir que mirar solo el monto en pesos.",
-        )
-
-        if not horas_df.empty:
-            if horas_df["es_estimado"].any():
-                mes_ref = pd.to_datetime(
-                    horas_df[horas_df["es_estimado"]]["mes_ingreso_referencia"].iloc[0]
-                ).strftime("%m/%Y")
-                vh_ref = float(horas_df[horas_df["es_estimado"]]["valor_hora_aplicado"].iloc[0])
-                st.info(
-                    f"Todavía no cargaste tu sueldo del último mes, así que estimamos estas horas usando "
-                    f"el valor de tu hora de {mes_ref} ({ui.fmt_ars(vh_ref)}/h)."
-                )
-
-            total_horas = float(horas_df["horas_trabajo"].dropna().sum())
-            por_cat = (
-                horas_df.groupby("categoria", as_index=False)["horas_trabajo"]
-                .sum()
-                .sort_values("horas_trabajo", ascending=True)
-            )
-            top_cat = por_cat.iloc[-1] if not por_cat.empty else None
-
-            k1, k2, k3 = st.columns(3)
-            k1.metric("Tiempo trabajado en gastos", ui.fmt_horas(total_horas))
-            k2.metric("Equivalente en jornadas (8 h)", f"{total_horas / 8.0:.1f} días")
-            if top_cat is not None:
-                k3.metric("Rubro que más tiempo te lleva", str(top_cat["categoria"]), ui.fmt_horas(top_cat["horas_trabajo"]))
-
-            fig_hrs = px.bar(
-                por_cat,
-                x="horas_trabajo",
-                y="categoria",
-                orientation="h",
-                color="horas_trabajo",
-                color_continuous_scale="Teal",
-                labels={"horas_trabajo": "Horas de trabajo", "categoria": ""},
-            )
-            fig_hrs.update_coloraxes(showscale=False)
-            st.plotly_chart(style_fig(fig_hrs, "Horas de trabajo destinadas a cada rubro", ""), use_container_width=True)
-
-            tabla_horas = horas_df.copy()
-            tabla_horas["Tiempo de trabajo"] = tabla_horas["horas_trabajo"].apply(ui.fmt_horas)
-            tabla_horas["Monto"] = tabla_horas["monto"].apply(ui.fmt_ars)
-            tabla_horas["Referencia"] = tabla_horas["es_estimado"].apply(
-                lambda x: "Estimado (mes anterior)" if x else "Sueldo del mes"
-            )
-            st.dataframe(
-                tabla_horas[["fecha", "categoria", "descripcion", "Monto", "Tiempo de trabajo", "Referencia"]].rename(
-                    columns={"fecha": "Fecha", "categoria": "Rubro", "descripcion": "Detalle"}
-                ),
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.info("No hay gastos para mostrar con los filtros elegidos.")
-
-        st.divider()
-        ui.render_section_header(
-            "Compras fuera de lo común",
-            "¿Cómo detectamos gastos inusuales?",
-            "Comparamos cada compra contra tu promedio histórico dentro del mismo rubro. "
-            "Cuando una compra se aleja mucho de lo que solés gastar ahí, aparece destacada "
-            "para que revises si fue un gasto extraordinario o un error de carga.",
-        )
-        if not anom_df.empty:
-            for _, row in anom_df.iterrows():
-                veces = float(row["monto"]) / float(row["promedio_categoria"]) if row["promedio_categoria"] else 0
-                st.warning(
-                    f"**{row['fecha']} · {row['categoria']}** — {row['descripcion'] or 'Sin detalle'}: "
-                    f"gastaste **{ui.fmt_ars(row['monto'])}** "
-                    f"({veces:.1f}x tu promedio habitual de {ui.fmt_ars(row['promedio_categoria'])} en este rubro)."
-                )
-        else:
-            st.success("No aparecieron compras fuera de lo común con la sensibilidad elegida.")
-
-    with tab_gestion:
+    else:
+        st.title("Cargar y configurar")
         sub_gasto, sub_ingreso, sub_csv, sub_catalogos = st.tabs(
             ["Nuevo gasto", "Nuevo ingreso", "Importar CSV", "Rubros, inflación (IPC) y límites"]
         )
@@ -624,7 +527,6 @@ def main() -> None:
 
         with sub_catalogos:
             cat_col, ipc_col, pre_col = st.columns(3)
-
             with cat_col:
                 st.markdown("#### Rubros")
                 with st.form("form_nueva_cat", clear_on_submit=True):
