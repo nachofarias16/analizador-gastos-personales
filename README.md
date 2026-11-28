@@ -11,7 +11,7 @@ En desarrollo. Plan de implementación por etapas:
 - [x] Análisis de requerimientos, casos de uso y decisiones de diseño
 - [x] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
 - [x] Serie de IPC mensual y datos de prueba reproducibles
-- [ ] Consultas analíticas SQL (8 métricas principales)
+- [x] Consultas analíticas SQL (8 métricas principales + alertas de presupuesto)
 - [ ] Dashboard interactivo e importación CSV en Streamlit
 - [ ] Pruebas de rendimiento (50.000 registros) y documentación final
 
@@ -20,6 +20,7 @@ En desarrollo. Plan de implementación por etapas:
 - [Requerimientos y casos de uso](docs/requerimientos.md)
 - [Decisiones de diseño (ADR)](docs/decisiones.md)
 - [Modelo de datos, diagrama ER y diccionario](docs/modelo-datos.md)
+- [Catálogo de consultas analíticas SQL](docs/consultas.md)
 
 ## Inicio rápido (base de datos)
 
