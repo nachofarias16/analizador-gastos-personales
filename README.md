@@ -10,7 +10,7 @@ En desarrollo. Plan de implementación por etapas:
 
 - [x] Análisis de requerimientos, casos de uso y decisiones de diseño
 - [x] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
-- [ ] Serie de IPC mensual y datos de prueba reproducibles
+- [x] Serie de IPC mensual y datos de prueba reproducibles
 - [ ] Consultas analíticas SQL (8 métricas principales)
 - [ ] Dashboard interactivo e importación CSV en Streamlit
 - [ ] Pruebas de rendimiento (50.000 registros) y documentación final
@@ -28,7 +28,14 @@ cp .env.example .env
 docker compose up -d
 ```
 
-Al iniciar por primera vez, PostgreSQL ejecuta automáticamente `db/schema.sql` y `db/indexes.sql`.
+Al iniciar por primera vez con un volumen limpio, PostgreSQL ejecuta automáticamente el esquema (`db/schema.sql`), los índices (`db/indexes.sql`), la serie de IPC (`db/seeds/01_ipc_mensual.sql`) y 6 meses de datos de prueba reproducibles (`db/seeds/02_datos_prueba.sql`).
+
+Si la base ya estaba creada y querés recargar los datos de prueba manualmente:
+
+```bash
+docker exec -i gastos_postgres psql -U postgres -d gastos_personales < db/seeds/01_ipc_mensual.sql
+docker exec -i gastos_postgres psql -U postgres -d gastos_personales < db/seeds/02_datos_prueba.sql
+```
 
 ## Stack
 
