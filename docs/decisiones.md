@@ -1,0 +1,76 @@
+# Registro de decisiones de diseño (ADR)
+
+Este documento registra las decisiones técnicas relevantes del proyecto, las alternativas evaluadas y las consecuencias aceptadas.
+
+---
+
+## ADR-001: PostgreSQL contenedorizado con Docker Compose
+
+- **Estado:** Aceptada
+- **Contexto:** Las métricas principales requieren funciones de ventana (`LAG`, `ROW_NUMBER`, agregaciones sobre frames), CTEs, `LATERAL JOIN` y funciones estadísticas (`STDDEV_SAMP`), además de un entorno reproducible sin exigir instalaciones locales de motores de base de datos (RNF-04).
+- **Decisión:** Utilizar PostgreSQL 16 ejecutado mediante Docker Compose, junto con la aplicación de Python/Streamlit.
+- **Alternativas descartadas:**
+  - *SQLite:* liviano, pero carece de funciones estadísticas nativas como `STDDEV` y ofrece menos herramientas para analizar planes de ejecución con índices complejos.
+  - *PostgreSQL instalado manualmente en el sistema operativo:* dificulta la reproducibilidad en otras máquinas.
+- **Consecuencias:** Cualquier persona puede levantar el proyecto completo con Docker y reproducir exactamente el mismo esquema, índices y tiempos de ejecución.
+
+---
+
+## ADR-002: Tipos numéricos exactos (`NUMERIC`) para dinero e índices
+
+- **Estado:** Aceptada
+- **Contexto:** Los montos en pesos argentinos, presupuestos y valores del IPC intervienen en sumas acumuladas, proporciones y ajustes inflacionarios.
+- **Decisión:** Usar `NUMERIC(12, 2)` para montos monetarios, `NUMERIC(6, 2)` para horas trabajadas y `NUMERIC(12, 4)` para índices de IPC y variaciones porcentuales.
+- **Alternativas descartadas:**
+  - `REAL` / `DOUBLE PRECISION`: utilizan representación binaria en punto flotante (IEEE 754) que introduce errores de redondeo en operaciones monetarias.
+  - `INTEGER` en centavos: evita decimales, pero agrega conversiones constantes en consultas analíticas donde los resultados se leen directamente en SQL.
+- **Consecuencias:** Se garantiza precisión exacta en todas las agregaciones financieras con un costo de almacenamiento y cómputo despreciable para el volumen del sistema.
+
+---
+
+## ADR-003: Normalización de `medios_pago` y baja lógica en `categorias`
+
+- **Estado:** Aceptada
+- **Contexto:** En el diseño preliminar, el medio de pago era un campo de texto libre en `gastos` y las categorías debían poder desactivarse (RF-03).
+- **Decisión:**
+  1. Extraer `medios_pago(id, nombre, tipo, activo)` como entidad propia referenciada por clave foránea desde `gastos`.
+  2. Implementar desactivación mediante baja lógica (`activa BOOLEAN NOT NULL DEFAULT TRUE`) en `categorias` y `medios_pago`, con `ON DELETE RESTRICT` en las claves foráneas.
+- **Alternativas descartadas:**
+  - *Columna `VARCHAR` con `CHECK` en `gastos`:* impide agregar nuevos medios de pago (billeteras, tarjetas) sin modificar el DDL de la tabla.
+  - *Borrado físico con `ON DELETE CASCADE`:* destruiría gastos históricos al dejar de usar una categoría.
+- **Consecuencias:** El esquema se mantiene en tercera forma normal (3FN), se evitan inconsistencias por errores de tipeo (por ejemplo, `"MercadoPago"` vs. `"mercado pago"`) y se preserva intacto el historial contable.
+
+---
+
+## ADR-004: Definición de gasto hormiga relativa al ingreso mensual
+
+- **Estado:** Aceptada
+- **Contexto:** El gasto hormiga consiste en compras de monto bajo pero alta frecuencia (RF-09). En un contexto inflacionario, definir un monto nominal fijo (por ejemplo, $5.000) vuelve obsoleta la regla en pocos meses y además no escala entre usuarios con distintos niveles de ingreso.
+- **Decisión:** Definir el tope de gasto hormiga como un porcentaje configurable del ingreso mensual del usuario (por defecto `2%`), combinado con una frecuencia mínima configurable (por defecto `4` compras en el mes dentro de la misma categoría).
+- **Alternativas descartadas:**
+  - *Monto fijo nominal:* pierde validez rápidamente con la inflación.
+  - *Monto fijo ajustado por IPC:* resuelve la inflación, pero no contempla diferencias de poder adquisitivo entre usuarios.
+- **Consecuencias:** La consulta requiere cruzar los gastos del mes con el ingreso mensual del usuario, pero el criterio se mantiene vigente a lo largo del tiempo sin recalibración manual.
+
+---
+
+## ADR-005: Fallback explícito para valor de hora trabajada sin ingreso en el mes
+
+- **Estado:** Aceptada
+- **Contexto:** Para expresar cada gasto en horas de trabajo (RF-08) se calcula `SUM(ingresos.monto) / SUM(ingresos.horas_trabajadas)` del mes. En la práctica, es habitual registrar gastos durante los primeros días del mes antes de haber cobrado o cargado el ingreso correspondiente.
+- **Decisión:** Cuando un mes registra gastos pero todavía no tiene ingresos cargados, utilizar el valor hora del último mes anterior con ingresos disponibles (resuelto en SQL mediante `LATERAL JOIN`) e incluir una columna booleana `es_estimado` en el resultado.
+- **Alternativas descartadas:**
+  - *Devolver `NULL`:* dejaría incompleta la métrica en el dashboard durante los primeros días de cada mes.
+  - *Usar el promedio histórico global:* distorsionaría el valor hora por efecto de la inflación acumulada de meses anteriores.
+- **Consecuencias:** El usuario obtiene una referencia útil incluso antes de cobrar el mes en curso, y la interfaz puede advertir de forma transparente cuándo el valor es estimado.
+
+---
+
+## ADR-006: Vinculación temporal entre `gastos` e `ipc_mensual` por mes calendario
+
+- **Estado:** Aceptada
+- **Contexto:** Cada gasto debe poder ajustarse por el índice de inflación correspondiente a su mes (RF-07) y recalcularse automáticamente si el IPC del mes se carga o corrige con posterioridad (CU-04).
+- **Decisión:** No almacenar `ipc_id` ni una columna redundante `mes` en `gastos`. En su lugar, `ipc_mensual` usa `mes DATE PRIMARY KEY` restringido al primer día del mes (`CHECK (mes = DATE_TRUNC('month', mes)::DATE)`), y las consultas enlazan por `DATE_TRUNC('month', g.fecha)::DATE = i.mes`.
+- **Alternativas descartadas:**
+  - *Guardar `ipc_mes` como clave foránea en `gastos`:* impediría cargar gastos del mes en curso mientras el INDEC aún no publicó el dato del IPC, y violaría 3FN porque el mes depende funcionalmente de `fecha`.
+- **Consecuencias:** Se pueden registrar gastos sin esperar la publicación del IPC, no existe redundancia en `gastos` y cualquier actualización en `ipc_mensual` impacta de inmediato en las consultas analíticas.

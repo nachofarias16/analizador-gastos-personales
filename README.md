@@ -8,12 +8,17 @@ El foco del proyecto está puesto en el **modelado relacional (3FN)**, la **inte
 
 En desarrollo. Plan de implementación por etapas:
 
-- [ ] Análisis de requerimientos, casos de uso y decisiones de diseño
+- [x] Análisis de requerimientos, casos de uso y decisiones de diseño
 - [ ] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
 - [ ] Serie de IPC mensual y datos de prueba reproducibles
 - [ ] Consultas analíticas SQL (8 métricas principales)
 - [ ] Dashboard interactivo e importación CSV en Streamlit
 - [ ] Pruebas de rendimiento (50.000 registros) y documentación final
+
+## Documentación
+
+- [Requerimientos y casos de uso](docs/requerimientos.md)
+- [Decisiones de diseño (ADR)](docs/decisiones.md)
 
 ## Stack
 
