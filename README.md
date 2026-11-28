@@ -9,7 +9,7 @@ El foco del proyecto está puesto en el **modelado relacional (3FN)**, la **inte
 En desarrollo. Plan de implementación por etapas:
 
 - [x] Análisis de requerimientos, casos de uso y decisiones de diseño
-- [ ] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
+- [x] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
 - [ ] Serie de IPC mensual y datos de prueba reproducibles
 - [ ] Consultas analíticas SQL (8 métricas principales)
 - [ ] Dashboard interactivo e importación CSV en Streamlit
@@ -19,6 +19,16 @@ En desarrollo. Plan de implementación por etapas:
 
 - [Requerimientos y casos de uso](docs/requerimientos.md)
 - [Decisiones de diseño (ADR)](docs/decisiones.md)
+- [Modelo de datos, diagrama ER y diccionario](docs/modelo-datos.md)
+
+## Inicio rápido (base de datos)
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Al iniciar por primera vez, PostgreSQL ejecuta automáticamente `db/schema.sql` y `db/indexes.sql`.
 
 ## Stack
 
