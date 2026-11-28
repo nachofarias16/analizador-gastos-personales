@@ -34,11 +34,12 @@ docker compose up -d --build
 
 Al iniciar por primera vez con un volumen limpio, PostgreSQL ejecuta automáticamente el esquema (`db/schema.sql`), los índices (`db/indexes.sql`), la serie de IPC (`db/seeds/01_ipc_mensual.sql`) y 6 meses de datos de prueba reproducibles (`db/seeds/02_datos_prueba.sql`).
 
-Si la base ya estaba creada y querés recargar los datos de prueba manualmente:
+Si la base ya estaba creada y querés recargar los datos de prueba manualmente (respetando UTF-8 en Windows y Linux):
 
 ```bash
-docker exec -i gastos_postgres psql -U postgres -d gastos_personales < db/seeds/01_ipc_mensual.sql
-docker exec -i gastos_postgres psql -U postgres -d gastos_personales < db/seeds/02_datos_prueba.sql
+docker cp db/seeds/01_ipc_mensual.sql gastos_postgres:/tmp/01_ipc_mensual.sql
+docker cp db/seeds/02_datos_prueba.sql gastos_postgres:/tmp/02_datos_prueba.sql
+docker exec gastos_postgres psql -v ON_ERROR_STOP=1 -U postgres -d gastos_personales -f /tmp/01_ipc_mensual.sql -f /tmp/02_datos_prueba.sql
 ```
 
 ## Stack
