@@ -7,9 +7,9 @@ BEGIN;
 TRUNCATE TABLE presupuestos, gastos, ingresos, medios_pago, categorias, usuarios
     RESTART IDENTITY CASCADE;
 
-INSERT INTO usuarios (nombre, moneda_base, horas_semanales, hormiga_pct_tope) VALUES
-    ('Martín Gómez', 'ARS', 40.00, 2.00),
-    ('Lucía Fernández', 'ARS', 40.00, 2.00);
+INSERT INTO usuarios (nombre, email, moneda_base, horas_semanales, hormiga_pct_tope) VALUES
+    ('Martín Gómez', 'martin@demo.local', 'ARS', 40.00, 2.00),
+    ('Lucía Fernández', 'lucia@demo.local', 'ARS', 40.00, 2.00);
 
 INSERT INTO categorias (nombre, tipo, prescindible, activa) VALUES
     ('Alquiler',                  'fijo',     FALSE, TRUE),

@@ -7,26 +7,38 @@ from app.db import execute_write, fetch_df, get_connection, run_query_file
 
 def get_usuarios() -> pd.DataFrame:
     return fetch_df(
-        "SELECT id, nombre, moneda_base, horas_semanales, hormiga_pct_tope FROM usuarios ORDER BY id"
+        "SELECT id, nombre, email, moneda_base, horas_semanales, hormiga_pct_tope FROM usuarios ORDER BY id"
     )
+
+
+def get_usuario_por_email(email: str) -> dict | None:
+    df = fetch_df(
+        "SELECT id, nombre, email, horas_semanales, hormiga_pct_tope FROM usuarios WHERE LOWER(email) = LOWER(%s)",
+        (email.strip(),),
+    )
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
 
 
 def create_usuario_con_onboarding(
     nombre: str,
+    email: str | None,
     sueldo_mensual: float,
     horas_semanales: float,
     hormiga_pct_tope: float,
 ) -> int:
     horas_mensuales = round(horas_semanales * 4.33, 2)
+    email_limpio = email.strip().lower() if email and email.strip() else None
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO usuarios (nombre, moneda_base, horas_semanales, hormiga_pct_tope)
-                VALUES (%s, 'ARS', %s, %s)
+                INSERT INTO usuarios (nombre, email, moneda_base, horas_semanales, hormiga_pct_tope)
+                VALUES (%s, %s, 'ARS', %s, %s)
                 RETURNING id
                 """,
-                (nombre.strip(), horas_semanales, hormiga_pct_tope),
+                (nombre.strip(), email_limpio, horas_semanales, hormiga_pct_tope),
             )
             nuevo_id = int(cur.fetchone()[0])
             if sueldo_mensual > 0:

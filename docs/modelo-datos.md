@@ -17,6 +17,7 @@ erDiagram
     usuarios {
         int id PK
         varchar nombre
+        varchar email UK
         char moneda_base
         numeric horas_semanales
         numeric hormiga_pct_tope
@@ -82,6 +83,7 @@ erDiagram
 | --- | --- | --- | --- |
 | `id` | `INTEGER` | `PK`, `GENERATED ALWAYS AS IDENTITY` | Identificador único del usuario. |
 | `nombre` | `VARCHAR(100)` | `NOT NULL`, no vacío | Nombre visible del usuario. |
+| `email` | `VARCHAR(150)` | `UNIQUE`, formato con `@` | Correo opcional para identificar el perfil en el acceso inicial. |
 | `moneda_base` | `CHAR(3)` | `NOT NULL`, default `'ARS'`, formato ISO 4217 | Moneda en la que se registran los montos. |
 | `horas_semanales` | `NUMERIC(5, 2)` | `NOT NULL`, default `40.00`, `> 0` y `<= 168` | Jornada semanal de referencia configurada en el perfil. |
 | `hormiga_pct_tope` | `NUMERIC(4, 2)` | `NOT NULL`, default `2.00`, `> 0` y `<= 20` | Porcentaje del ingreso mensual usado como tope de gasto hormiga. |
