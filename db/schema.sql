@@ -1,0 +1,60 @@
+-- Esquema relacional en tercera forma normal (3FN) para PostgreSQL 16.
+
+CREATE TABLE usuarios (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL CHECK (CHAR_LENGTH(TRIM(nombre)) > 0),
+    moneda_base CHAR(3) NOT NULL DEFAULT 'ARS' CHECK (moneda_base ~ '^[A-Z]{3}$'),
+    fecha_alta TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE categorias (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre VARCHAR(80) NOT NULL UNIQUE CHECK (CHAR_LENGTH(TRIM(nombre)) > 0),
+    tipo VARCHAR(10) NOT NULL CHECK (tipo IN ('fijo', 'variable')),
+    prescindible BOOLEAN NOT NULL DEFAULT FALSE,
+    activa BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE medios_pago (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre VARCHAR(80) NOT NULL UNIQUE CHECK (CHAR_LENGTH(TRIM(nombre)) > 0),
+    tipo VARCHAR(20) NOT NULL CHECK (tipo IN ('efectivo', 'debito', 'credito', 'billetera', 'transferencia')),
+    activo BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE ipc_mensual (
+    mes DATE PRIMARY KEY CHECK (mes = DATE_TRUNC('month', mes)::DATE),
+    indice NUMERIC(12, 4) NOT NULL CHECK (indice > 0),
+    fuente VARCHAR(50) NOT NULL DEFAULT 'INDEC',
+    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE ingresos (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    monto NUMERIC(12, 2) NOT NULL CHECK (monto > 0),
+    fecha DATE NOT NULL,
+    horas_trabajadas NUMERIC(6, 2) NOT NULL CHECK (horas_trabajadas > 0 AND horas_trabajadas <= 744),
+    descripcion VARCHAR(200),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE gastos (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    categoria_id INTEGER NOT NULL REFERENCES categorias(id) ON DELETE RESTRICT,
+    medio_pago_id INTEGER NOT NULL REFERENCES medios_pago(id) ON DELETE RESTRICT,
+    monto NUMERIC(12, 2) NOT NULL CHECK (monto > 0),
+    fecha DATE NOT NULL,
+    descripcion VARCHAR(250),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE presupuestos (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    categoria_id INTEGER NOT NULL REFERENCES categorias(id) ON DELETE RESTRICT,
+    mes DATE NOT NULL CHECK (mes = DATE_TRUNC('month', mes)::DATE),
+    monto_tope NUMERIC(12, 2) NOT NULL CHECK (monto_tope > 0),
+    UNIQUE (usuario_id, categoria_id, mes)
+);
