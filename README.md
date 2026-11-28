@@ -173,6 +173,10 @@ docker compose up -d --build
 
 En el primer arranque con volumen limpio, PostgreSQL crea automáticamente el esquema, los índices, la serie de IPC de referencia y 6 meses de datos ficticios determinísticos (dos perfiles demo: *Martín Gómez* y *Lucía Fernández*, esta última sin ingresos en el último mes para demostrar el fallback estimado).
 
+### Despliegue gratuito en la nube (Neon + Streamlit Community Cloud)
+
+La aplicación detecta automáticamente `DATABASE_URL` (vía variables de entorno o `st.secrets`) y, si la base remota arranca vacía, crea el esquema, los índices y los datos demo de forma automática. Guía paso a paso en [docs/deploy.md](docs/deploy.md).
+
 ### Ejecutar una consulta SQL directamente
 
 ```bash
