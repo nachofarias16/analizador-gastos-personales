@@ -17,26 +17,13 @@ from app import repository as repo
 
 
 st.set_page_config(
-    page_title="Platapp · Analizador de gastos personales",
-    page_icon="🔥",
+    page_title="Platapp · Finanzas personales",
+    page_icon="◆",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-st.markdown(
-    """
-    <style>
-        [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none !important; }
-        button.step-up, button.step-down { display: none !important; }
-        .block-container {
-            max-width: 1120px;
-            padding-top: 1.5rem;
-            padding-bottom: 3rem;
-        }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+ui.inject_global_styles()
 
 
 @st.cache_resource
@@ -66,6 +53,8 @@ def main() -> None:
         st.session_state["ob_step"] = 1
     if "modo_vista" not in st.session_state:
         st.session_state["modo_vista"] = "Inicio"
+    if "mov_subvista" not in st.session_state:
+        st.session_state["mov_subvista"] = "Historial"
     if "usuario_id" not in st.session_state and not usuarios_df.empty:
         st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
 
@@ -73,9 +62,7 @@ def main() -> None:
         st.markdown(
             """
             <style>
-                .stApp {
-                    background: radial-gradient(circle at 50% 20%, #1E293B 0%, #0F172A 65%, #090F1D 100%) !important;
-                }
+                .stApp { background: #0E1012 !important; }
             </style>
             """,
             unsafe_allow_html=True,
@@ -96,13 +83,14 @@ def main() -> None:
     usuario_nombre = str(usuario_row["nombre"])
     hormiga_guardada = float(usuario_row["hormiga_pct_tope"])
     horas_sem_guardadas = float(usuario_row["horas_semanales"])
+    tour_step = st.session_state.get("tour_step", 0)
 
-    # Barra superior fija: marca Platapp + navegación segmentada + menú de perfil.
-    nav_brand, nav_tabs, nav_user = st.columns([0.24, 0.50, 0.26], vertical_alignment="center")
+    # Barra superior editorial sin emojis decorativos ni sidebar.
+    nav_brand, nav_tabs, nav_user = st.columns([0.22, 0.52, 0.26], vertical_alignment="center")
     with nav_brand:
         st.markdown(
-            '<div style="font-size:1.35rem;font-weight:800;letter-spacing:-0.02em;color:#F8FAFC;">'
-            'Plat<span style="color:#60A5FA;">app</span>'
+            '<div style="font-size:1.3rem;font-weight:800;letter-spacing:-0.03em;color:#F4F4F0;">'
+            'Plat<span style="color:#10B981;">app</span>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -117,16 +105,17 @@ def main() -> None:
             default=actual,
             selection_mode="single",
             label_visibility="collapsed",
-            key="nav_segmented",
+            key=f"nav_seg_{actual}",
         )
-        if modo is None:
-            modo = actual
-        st.session_state["modo_vista"] = modo
+        if modo is not None and modo != actual:
+            st.session_state["modo_vista"] = modo
+            st.rerun()
+        modo = actual
     with nav_user:
-        with st.popover(f"👤 {usuario_nombre}", use_container_width=True):
+        with st.popover(usuario_nombre, use_container_width=True):
             ids_lista = list(usuario_map.keys())
             nuevo_uid = st.selectbox(
-                "Cambiar de perfil",
+                "Perfil",
                 options=ids_lista,
                 index=ids_lista.index(usuario_id),
                 format_func=lambda uid: str(usuario_map[uid]["nombre"]),
@@ -135,9 +124,10 @@ def main() -> None:
             if nuevo_uid != usuario_id:
                 st.session_state["usuario_id"] = nuevo_uid
                 st.rerun()
-            if st.button("Ver guía rápida", use_container_width=True):
-                st.session_state["modo_vista"] = "Inicio"
+            if st.button("Recorrido guiado", use_container_width=True):
                 st.session_state["tour_step"] = 1
+                st.session_state["modo_vista"] = "Movimientos"
+                st.session_state["mov_subvista"] = "Gastos fijos"
                 st.rerun()
             if st.button("Crear perfil / iniciar sesión", use_container_width=True):
                 st.session_state["ob_step"] = 1
@@ -145,7 +135,7 @@ def main() -> None:
                 st.rerun()
 
     st.markdown(
-        '<hr style="margin: 6px 0 20px 0; border: none; border-top: 1px solid rgba(148,163,184,0.14);">',
+        '<hr style="margin: 8px 0 20px 0; border: none; border-top: 1px solid #22262C;">',
         unsafe_allow_html=True,
     )
 
@@ -156,7 +146,7 @@ def main() -> None:
     cats_activas = repo.get_categorias(solo_activas=True)
     mps_activos = repo.get_medios_pago(solo_activos=True)
 
-    # Modales de acción rápida (gasto, ingreso, CSV, nuevo/editar/pagar gasto fijo).
+    # Modales de acción rápida.
     if st.session_state.get("abrir_nuevo_gasto"):
         st.session_state["abrir_nuevo_gasto"] = False
         ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
@@ -181,20 +171,25 @@ def main() -> None:
         fijo_sel = st.session_state.pop("fijo_a_pagar")
         ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
 
-    if modo == "Inicio":
-        ui.render_inapp_tutorial()
+    # Barra del recorrido guiado interactivo (lleva al usuario por las vistas reales).
+    ui.render_guided_tour_bar()
 
+    if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, min_f, max_f)
         horas_df = repo.get_costo_horas_trabajo(usuario_id, min_f, max_f)
         presup_df = repo.get_alertas_presupuesto(usuario_id, mes_actual)
         fijos_rec_df = repo.get_fijos_recurrentes_mes(usuario_id, mes_actual)
 
-        # Un único CTA primario en el encabezado (regla fintech One Primary Action).
-        head_izq, head_der = st.columns([0.74, 0.26], vertical_alignment="center")
+        # Encabezado directo con un único CTA primario.
+        mes_label_hdr = pd.to_datetime(mes_actual).strftime("%m/%Y")
+        head_izq, head_der = st.columns([0.76, 0.24], vertical_alignment="center")
         with head_izq:
             st.markdown(
-                f'<h2 style="margin:0;font-weight:700;color:#F8FAFC;">Hola, {usuario_nombre}</h2>',
+                f'<div style="display:flex;align-items:baseline;gap:12px;">'
+                f'<h2 style="margin:0;font-weight:700;color:#F4F4F0;letter-spacing:-0.02em;">{usuario_nombre}</h2>'
+                f'<span class="mono" style="font-size:0.8rem;color:#8E95A0;">Período {mes_label_hdr}</span>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
         with head_der:
@@ -218,18 +213,22 @@ def main() -> None:
                 fijos_pendientes=fijos_pend,
                 saldo_proyectado=saldo_proy,
                 ingreso_estimado=bool(p["ingreso_es_estimado"]),
+                highlight=(tour_step == 2),
             )
         else:
             ui.render_balance_hero(
                 saldo_disponible=ingreso_ref if ingreso_ref > 0 else None,
                 ingreso_mes=ingreso_ref,
                 gastado_mes=0.0,
+                highlight=(tour_step == 2),
             )
 
-        # Tarjeta contextual de gastos fijos: aquí vive "+ Agregar fijo" y edición inline en 1 clic.
         with st.container(border=True):
-            fh_l, fh_r = st.columns([0.76, 0.24], vertical_alignment="center")
-            fh_l.markdown("##### Gastos fijos del mes")
+            fh_l, fh_r = st.columns([0.78, 0.22], vertical_alignment="center")
+            fh_l.markdown(
+                '<div style="font-size:0.95rem;font-weight:700;color:#F4F4F0;">Gastos fijos del mes</div>',
+                unsafe_allow_html=True,
+            )
             if fh_r.button("+ Agregar fijo", key="inicio_add_fijo", use_container_width=True):
                 st.session_state["abrir_nuevo_fijo"] = True
                 st.rerun()
@@ -244,14 +243,17 @@ def main() -> None:
                             if frow["origen_estimacion"] == "HISTORIAL_REAL"
                             else "Estimado inicial"
                         )
-                        fc1, fc2, fc3, fc4 = st.columns([0.48, 0.22, 0.12, 0.18], vertical_alignment="center")
+                        fc1, fc2, fc3, fc4 = st.columns([0.46, 0.22, 0.14, 0.18], vertical_alignment="center")
                         fc1.markdown(
                             f"**{frow['nombre']}** · día {int(frow['dia_vencimiento'])}  \n"
-                            f"<span style='font-size:0.78rem;color:#94A3B8;'>{origen_txt}</span>",
+                            f"<span style='font-size:0.78rem;color:#8E95A0;'>{origen_txt}</span>",
                             unsafe_allow_html=True,
                         )
-                        fc2.markdown(f"**{ui.fmt_ars(frow['monto_estimado_mes'])}**")
-                        if fc3.button("✏️", key=f"ed_ini_fijo_{int(frow['recurrente_id'])}", help="Editar monto o día", use_container_width=True):
+                        fc2.markdown(
+                            f"<span class='mono' style='font-weight:600;color:#F4F4F0;'>{ui.fmt_ars(frow['monto_estimado_mes'])}</span>",
+                            unsafe_allow_html=True,
+                        )
+                        if fc3.button("Editar", key=f"ed_ini_fijo_{int(frow['recurrente_id'])}", use_container_width=True):
                             st.session_state["fijo_a_editar"] = {
                                 "id": int(frow["recurrente_id"]),
                                 "nombre": frow["nombre"],
@@ -266,9 +268,11 @@ def main() -> None:
                             st.session_state["fijo_a_pagar"] = frow.to_dict()
                             st.rerun()
                 else:
-                    st.caption(f"Tenés los {pagados_cnt} gastos fijos del mes ya pagados. Podés editar sus montos en *Movimientos → Gastos fijos*.")
+                    st.caption(
+                        f"Los {pagados_cnt} compromisos fijos del mes figuran pagados. Podés editarlos desde Movimientos → Gastos fijos."
+                    )
             else:
-                st.caption("Agregá alquiler, luz, gas, internet o gimnasio para descontarlos automáticamente de tu disponible.")
+                st.caption("Cargá alquiler, servicios o suscripciones para reservarlos automáticamente cada mes.")
 
         if not rachas_df.empty:
             r = rachas_df.iloc[0]
@@ -278,48 +282,61 @@ def main() -> None:
                 inicio_mejor=r["inicio_mejor_racha"],
                 fin_mejor=r["fin_mejor_racha"],
                 ultimo_prescindible=r["ultimo_gasto_prescindible"],
+                highlight=(tour_step == 3),
             )
         else:
-            ui.render_streak_card(0, 0)
+            ui.render_streak_card(0, 0, highlight=(tour_step == 3))
 
         col_movs, col_lim = st.columns([0.62, 0.38])
         with col_movs:
-            st.subheader("Últimos gastos")
+            st.markdown(
+                '<div style="font-size:0.98rem;font-weight:700;color:#F4F4F0;margin-bottom:8px;">Últimos gastos</div>',
+                unsafe_allow_html=True,
+            )
             if not horas_df.empty:
                 ui.render_recent_expenses_list(horas_df.head(6))
             else:
                 with st.container(border=True):
-                    st.write("Todavía no registraste gastos. Tocá **+ Nuevo gasto** arriba o importá un CSV en *Movimientos*.")
+                    st.write("Todavía no registraste gastos. Usá + Nuevo gasto arriba o importá un CSV en Movimientos.")
 
         with col_lim:
-            st.subheader("Límites del mes")
+            st.markdown(
+                '<div style="font-size:0.98rem;font-weight:700;color:#F4F4F0;margin-bottom:8px;">Límites del mes</div>',
+                unsafe_allow_html=True,
+            )
             if not presup_df.empty:
                 with st.container(border=True):
                     for _, row in presup_df.iterrows():
                         pct = float(row["pct_consumido"])
                         restante = float(row["monto_restante"])
                         estado = row["estado_alerta"]
-                        icono = "🔴" if estado == "EXCEDIDO" else ("🟡" if estado == "PROXIMO_AL_LIMITE" else "🟢")
+                        dot_color = "#EF4444" if estado == "EXCEDIDO" else ("#F59E0B" if estado == "PROXIMO_AL_LIMITE" else "#10B981")
                         nota = (
                             f"Pasado por {ui.fmt_ars(abs(restante))}"
                             if restante < 0
                             else f"Quedan {ui.fmt_ars(restante)}"
                         )
-                        st.write(f"{icono} **{row['categoria']}** · {nota}")
+                        st.markdown(
+                            f"<div style='display:flex;justify-content:space-between;align-items:center;font-size:0.86rem;margin-bottom:2px;'>"
+                            f"<span><span class='status-dot' style='background:{dot_color};'></span><strong>{row['categoria']}</strong></span>"
+                            f"<span class='mono' style='color:#9CA3AF;font-size:0.8rem;'>{nota}</span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
                         st.progress(min(pct / 100.0, 1.0))
             else:
                 with st.container(border=True):
-                    st.write("Sin límites definidos todavía. Podés crearlos en *Movimientos → Ajustes*.")
+                    st.write("Sin límites definidos todavía. Podés crearlos en Movimientos → Ajustes.")
 
     elif modo == "Estadísticas":
-        st_izq, st_der = st.columns([0.75, 0.25], vertical_alignment="center")
+        st_izq, st_der = st.columns([0.80, 0.20], vertical_alignment="center")
         with st_izq:
             st.markdown(
-                f'<h2 style="margin:0;font-weight:700;color:#F8FAFC;">Estadísticas de {usuario_nombre}</h2>',
+                f'<h2 style="margin:0;font-weight:700;color:#F4F4F0;letter-spacing:-0.02em;">Estadísticas</h2>',
                 unsafe_allow_html=True,
             )
         with st_der:
-            with st.popover("⚙️ Filtros", use_container_width=True):
+            with st.popover("Filtros", use_container_width=True):
                 fecha_desde = st.date_input("Desde", value=min_f, min_value=date(2020, 1, 1), max_value=max_f)
                 fecha_hasta = st.date_input("Hasta", value=max_f, min_value=fecha_desde, max_value=date(2030, 12, 31))
                 categorias_df = repo.get_categorias(solo_activas=False)
@@ -413,8 +430,8 @@ def main() -> None:
                     ultimo_mes_h = hormiga_df["mes"].max()
                     mes_reciente_h = float(hormiga_df[hormiga_df["mes"] == ultimo_mes_h]["acumulado_mensual"].sum())
                     st.caption(
-                        f"Último mes: **{ui.fmt_ars(mes_reciente_h)}** en gastos hormiga "
-                        f"(al año sumarían **{ui.fmt_ars(mes_reciente_h * 12)}**)."
+                        f"Último mes: {ui.fmt_ars(mes_reciente_h)} en gastos hormiga "
+                        f"(al año sumarían {ui.fmt_ars(mes_reciente_h * 12)})."
                     )
                     st.plotly_chart(
                         charts.chart_gasto_hormiga(hormiga_df),
@@ -512,11 +529,10 @@ def main() -> None:
                     st.success("No aparecieron compras fuera de lo común.")
 
     else:
-        # Pestaña Movimientos replanteada: Historial | Gastos fijos | Ajustes.
-        mv_l, mv_r = st.columns([0.45, 0.55], vertical_alignment="center")
+        mv_l, mv_r = st.columns([0.44, 0.56], vertical_alignment="center")
         with mv_l:
             st.markdown(
-                '<h2 style="margin:0;font-weight:700;color:#F8FAFC;">Movimientos</h2>',
+                '<h2 style="margin:0;font-weight:700;color:#F4F4F0;letter-spacing:-0.02em;">Movimientos</h2>',
                 unsafe_allow_html=True,
             )
         with mv_r:
@@ -527,18 +543,35 @@ def main() -> None:
             if a2.button("+ Ingreso", use_container_width=True):
                 st.session_state["abrir_nuevo_ingreso"] = True
                 st.rerun()
-            if a3.button("↑ Importar CSV", use_container_width=True):
+            if a3.button("Importar CSV", use_container_width=True):
                 st.session_state["abrir_importar_csv"] = True
                 st.rerun()
 
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
-        tab_hist, tab_fijos, tab_ajustes = st.tabs(["Historial", "Gastos fijos", "Ajustes"])
+        sub_opts = ["Historial", "Gastos fijos", "Ajustes"]
+        sub_act = st.session_state.get("mov_subvista", "Historial")
+        if sub_act not in sub_opts:
+            sub_act = "Historial"
+        sub_sel = st.segmented_control(
+            "Sección de movimientos",
+            options=sub_opts,
+            default=sub_act,
+            selection_mode="single",
+            label_visibility="collapsed",
+            key=f"mov_sub_{sub_act}",
+        )
+        if sub_sel is not None and sub_sel != sub_act:
+            st.session_state["mov_subvista"] = sub_sel
+            st.rerun()
+        sub_act = sub_act
 
-        with tab_hist:
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        if sub_act == "Historial":
             hist_df = repo.get_historial_movimientos(usuario_id, limite=150)
             f1, f2 = st.columns([0.68, 0.32])
-            busq = f1.text_input("Buscar por rubro o detalle", placeholder="Ej. Supermercado, Alquiler, Sueldo", label_visibility="collapsed")
+            busq = f1.text_input("Buscar por rubro o detalle", placeholder="Buscar rubro o detalle...", label_visibility="collapsed")
             tipo_fil = f2.segmented_control(
                 "Tipo",
                 options=["Todos", "Gastos", "Ingresos"],
@@ -563,11 +596,11 @@ def main() -> None:
                 else:
                     st.info("No hay movimientos que coincidan con ese filtro.")
             else:
-                st.info("Todavía no tenés movimientos registrados. Usá los botones de arriba para cargar el primero.")
+                st.info("Todavía no tenés movimientos registrados.")
 
-        with tab_fijos:
+        elif sub_act == "Gastos fijos":
             ff_l, ff_r = st.columns([0.74, 0.26], vertical_alignment="center")
-            ff_l.caption("Tocá el lápiz `✏️` en cualquier gasto fijo para actualizar su monto, día de vencimiento o pausarlo.")
+            ff_l.caption("Tocá Editar en cualquier compromiso para cambiar su monto, día de vencimiento o pausarlo.")
             if ff_r.button("+ Agregar fijo", type="primary", key="mov_add_fijo", use_container_width=True):
                 st.session_state["abrir_nuevo_fijo"] = True
                 st.rerun()
@@ -579,17 +612,24 @@ def main() -> None:
 
                 if not activos.empty:
                     total_act = float(activos["monto_estimado"].sum())
-                    st.markdown(f"#### Activos ({len(activos)}) · Total estimado: {ui.fmt_ars(total_act)}/mes")
+                    st.markdown(
+                        f"<div style='font-size:0.9rem;font-weight:700;color:#F4F4F0;margin:8px 0;'>"
+                        f"Activos ({len(activos)}) · <span class='mono' style='color:#34D399;'>{ui.fmt_ars(total_act)}/mes</span></div>",
+                        unsafe_allow_html=True,
+                    )
                     with st.container(border=True):
                         for _, row in activos.iterrows():
                             r1, r2, r3 = st.columns([0.58, 0.24, 0.18], vertical_alignment="center")
                             r1.markdown(
                                 f"**{row['nombre']}**  \n"
-                                f"<span style='font-size:0.8rem;color:#94A3B8;'>{row['categoria']} · {row['medio_pago']} · día {int(row['dia_vencimiento'])}</span>",
+                                f"<span style='font-size:0.78rem;color:#8E95A0;'>{row['categoria']} · {row['medio_pago']} · día {int(row['dia_vencimiento'])}</span>",
                                 unsafe_allow_html=True,
                             )
-                            r2.markdown(f"**{ui.fmt_ars(row['monto_estimado'])}**")
-                            if r3.button("✏️ Editar", key=f"ed_fijo_{int(row['id'])}", use_container_width=True):
+                            r2.markdown(
+                                f"<span class='mono' style='font-weight:600;color:#F4F4F0;'>{ui.fmt_ars(row['monto_estimado'])}</span>",
+                                unsafe_allow_html=True,
+                            )
+                            if r3.button("Editar", key=f"ed_fijo_{int(row['id'])}", use_container_width=True):
                                 st.session_state["fijo_a_editar"] = row.to_dict()
                                 st.rerun()
 
@@ -599,7 +639,7 @@ def main() -> None:
                         for _, row in pausados.iterrows():
                             r1, r2, r3 = st.columns([0.58, 0.24, 0.18], vertical_alignment="center")
                             r1.markdown(
-                                f"<span style='color:#94A3B8;'>{row['nombre']} ({row['categoria']})</span>",
+                                f"<span style='color:#8E95A0;'>{row['nombre']} ({row['categoria']})</span>",
                                 unsafe_allow_html=True,
                             )
                             r2.caption(ui.fmt_ars(row["monto_estimado"]))
@@ -607,16 +647,15 @@ def main() -> None:
                                 repo.toggle_fijo_recurrente(int(row["id"]), True)
                                 st.rerun()
             else:
-                st.info("Todavía no configuraste gastos fijos. Tocá **+ Agregar fijo** para cargar alquiler, servicios o suscripciones.")
+                st.info("Todavía no configuraste gastos fijos. Tocá + Agregar fijo para cargar alquiler, servicios o suscripciones.")
 
-        with tab_ajustes:
+        else:
             aj_col1, aj_col2 = st.columns(2)
-
             with aj_col1:
                 with st.container(border=True):
                     st.markdown("#### Inflación oficial (INDEC)")
-                    st.caption("Se sincroniza automáticamente desde `datos.gob.ar` (IPC Nivel General Nacional).")
-                    if st.button("Actualizar IPC ahora desde INDEC", use_container_width=True):
+                    st.caption("Sincronizada automáticamente desde datos.gob.ar (IPC Nivel General Nacional).")
+                    if st.button("Actualizar IPC ahora", use_container_width=True):
                         _auto_sync_ipc.clear()
                         n_sync, msg_sync = ipc_sync.sync_ipc_desde_indec()
                         if n_sync > 0:
