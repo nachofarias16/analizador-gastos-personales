@@ -45,6 +45,7 @@ Las **10 decisiones técnicas y de producto** (contexto, alternativas descartada
 | **ADR-008** | Tabla `gastos_fijos_recurrentes` con índice parcial y estimación por historial + IPC | Descuenta compromisos fijos desde el día 1 y autoajusta montos pendientes según pagos previos. |
 | **ADR-009** | Conexión compartida reutilizable + `@st.cache_data` con invalidación en escrituras | Elimina el handshake TLS por consulta contra Neon en AWS, bajando tiempos de lectura de ~340 ms a ~1,3 ms en caché. |
 | **ADR-010** | Sincronización automática del IPC oficial (`datos.gob.ar`), edición inline y diseño editorial fintech | Reemplaza la carga manual de inflación, permite editar fijos en 1 clic y sustituye botones `?` por subtítulos dinámicos basados en los datos reales. |
+| **ADR-011** | Autenticación privada (`scrypt` + Google OIDC) y aislamiento estricto de cuentas demo | Permite uso real privado en producción sin exponer perfiles reales al modo demo del portfolio ([guía Google OAuth](docs/auth-google.md)). |
 
 ---
 
@@ -255,6 +256,6 @@ docker exec gastos_postgres psql -v ON_ERROR_STOP=1 -U postgres -d gastos_person
 
 ## Roadmap v3
 
-- **Autenticación privada real (Google OAuth 2.0 / contraseña):** aislar sesiones por usuario para uso cotidiano privado de terceros sin exponer el selector de perfiles demo.
-- **Multimoneda (ARS / USD):** incorporar cotización histórica para registrar gastos o ahorros en dólares.
-- **Paginación en consultas detalladas:** agregar paginación e índice `(usuario_id, fecha DESC, id DESC)` para historiales extensos.
+- [x] **Autenticación privada real (`scrypt` + Google OIDC):** sesiones privadas aisladas por usuario con cambio de contraseña y separación estricta del modo demo ([guía OAuth](docs/auth-google.md)).
+- [ ] **Multimoneda (ARS / USD):** incorporar cotización histórica para registrar gastos o ahorros en dólares.
+- [ ] **Paginación en consultas detalladas:** agregar paginación e índice `(usuario_id, fecha DESC, id DESC)` para historiales extensos.

@@ -103,24 +103,27 @@ def clear_read_cache() -> None:
 
 
 def ensure_database_initialized() -> bool:
-    """Inicializa esquema, índices y datos demo si la base remota arranca vacía."""
+    """Inicializa esquema, índices y seeds en bases vacías y aplica migraciones idempotentes."""
     with psycopg.connect(_get_conninfo(), autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT to_regclass('public.usuarios')")
             existe = cur.fetchone()[0] is not None
-            if existe:
-                return False
+            if not existe:
+                scripts = [
+                    DB_DIR / "schema.sql",
+                    DB_DIR / "indexes.sql",
+                    DB_DIR / "seeds" / "01_ipc_mensual.sql",
+                    DB_DIR / "seeds" / "02_datos_prueba.sql",
+                ]
+                for script in scripts:
+                    cur.execute(script.read_text(encoding="utf-8"))
+                return True
 
-            scripts = [
-                DB_DIR / "schema.sql",
-                DB_DIR / "indexes.sql",
-                DB_DIR / "seeds" / "01_ipc_mensual.sql",
-                DB_DIR / "seeds" / "02_datos_prueba.sql",
-            ]
-            for script in scripts:
-                sql = script.read_text(encoding="utf-8")
-                cur.execute(sql)
-    return True
+            migrations_dir = DB_DIR / "migrations"
+            if migrations_dir.is_dir():
+                for mig in sorted(migrations_dir.glob("*.sql")):
+                    cur.execute(mig.read_text(encoding="utf-8"))
+    return False
 
 
 def _normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:

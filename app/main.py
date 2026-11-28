@@ -9,6 +9,7 @@ if str(ROOT_DIR) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app import auth
 from app import charts
 from app import components as ui
 from app import db
@@ -42,7 +43,7 @@ def main() -> None:
     try:
         _bootstrap_db()
         _auto_sync_ipc()
-        usuarios_df = repo.get_usuarios()
+        usuarios_demo_df = repo.get_usuarios_demo()
     except Exception as exc:
         st.error(f"No se pudo conectar a PostgreSQL: {exc}")
         st.stop()
@@ -55,8 +56,22 @@ def main() -> None:
         st.session_state["modo_vista"] = "Inicio"
     if "mov_subvista" not in st.session_state:
         st.session_state["mov_subvista"] = "Historial"
-    if "usuario_id" not in st.session_state and not usuarios_df.empty:
-        st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
+    if "es_sesion_demo" not in st.session_state:
+        st.session_state["es_sesion_demo"] = False
+
+    # Si inició sesión con Google OIDC, enlaza automáticamente con su cuenta privada.
+    google_info = auth.get_google_user_info()
+    if google_info and st.session_state.get("mostrar_onboarding") and st.session_state.get("ob_step") == 1:
+        existente = repo.get_usuario_por_email(google_info["email"])
+        if existente and not existente.get("es_demo"):
+            st.session_state["usuario_id"] = int(existente["id"])
+            st.session_state["es_sesion_demo"] = False
+            st.session_state["mostrar_onboarding"] = False
+        else:
+            st.session_state["ob_email"] = google_info["email"]
+            st.session_state["ob_nombre"] = google_info["nombre"]
+            st.session_state["ob_provider"] = "google"
+            st.session_state["ob_step"] = 2
 
     if st.session_state["mostrar_onboarding"]:
         st.markdown(
@@ -67,20 +82,21 @@ def main() -> None:
             """,
             unsafe_allow_html=True,
         )
-        ui.render_onboarding_dialog(usuarios_df, repo)
+        ui.render_onboarding_dialog(usuarios_demo_df, repo, google_disponible=auth.google_oidc_enabled())
         return
 
-    if usuarios_df.empty:
+    usuario_id = st.session_state.get("usuario_id")
+    usuario_row = repo.get_usuario_por_id(int(usuario_id)) if usuario_id else None
+    if usuario_row is None:
         st.session_state["mostrar_onboarding"] = True
         st.rerun()
 
-    usuario_map = {int(r["id"]): r for _, r in usuarios_df.iterrows()}
-    if st.session_state.get("usuario_id") not in usuario_map:
-        st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
-
-    usuario_id = st.session_state["usuario_id"]
-    usuario_row = usuario_map[usuario_id]
+    es_demo = bool(usuario_row.get("es_demo", False))
+    st.session_state["es_sesion_demo"] = es_demo
+    usuario_id = int(usuario_row["id"])
     usuario_nombre = str(usuario_row["nombre"])
+    usuario_email = str(usuario_row.get("email") or "")
+    usuario_provider = str(usuario_row.get("auth_provider") or "local")
     hormiga_guardada = float(usuario_row["hormiga_pct_tope"])
     horas_sem_guardadas = float(usuario_row["horas_semanales"])
 
@@ -112,26 +128,49 @@ def main() -> None:
             st.rerun()
         modo = actual
     with nav_user:
-        with st.popover(usuario_nombre, use_container_width=True):
-            ids_lista = list(usuario_map.keys())
-            nuevo_uid = st.selectbox(
-                "Perfil",
-                options=ids_lista,
-                index=ids_lista.index(usuario_id),
-                format_func=lambda uid: str(usuario_map[uid]["nombre"]),
-                key="popover_perfil_sel",
-            )
-            if nuevo_uid != usuario_id:
-                st.session_state["usuario_id"] = nuevo_uid
-                st.rerun()
-            if st.button("Recorrido guiado", use_container_width=True):
-                st.session_state["modo_vista"] = "Inicio"
-                st.session_state["lanzar_tour"] = True
-                st.rerun()
-            if st.button("Crear perfil / iniciar sesión", use_container_width=True):
-                st.session_state["ob_step"] = 1
-                st.session_state["mostrar_onboarding"] = True
-                st.rerun()
+        etiqueta_user = f"{usuario_nombre} · Demo" if es_demo else usuario_nombre
+        with st.popover(etiqueta_user, use_container_width=True):
+            if es_demo:
+                demo_map = {int(r["id"]): str(r["nombre"]) for _, r in usuarios_demo_df.iterrows()}
+                ids_demo = list(demo_map.keys())
+                if usuario_id in ids_demo:
+                    nuevo_uid = st.selectbox(
+                        "Cuenta demo",
+                        options=ids_demo,
+                        index=ids_demo.index(usuario_id),
+                        format_func=lambda uid: demo_map[uid],
+                        key="popover_demo_sel",
+                    )
+                    if nuevo_uid != usuario_id:
+                        st.session_state["usuario_id"] = nuevo_uid
+                        st.rerun()
+                if st.button("Recorrido guiado", use_container_width=True):
+                    st.session_state["modo_vista"] = "Inicio"
+                    st.session_state["lanzar_tour"] = True
+                    st.rerun()
+                if st.button("Crear mi cuenta privada", type="primary", use_container_width=True):
+                    st.session_state["ob_step"] = 1
+                    st.session_state["mostrar_onboarding"] = True
+                    st.rerun()
+            else:
+                if usuario_email:
+                    st.caption(usuario_email)
+                if st.button("Recorrido guiado", use_container_width=True):
+                    st.session_state["modo_vista"] = "Inicio"
+                    st.session_state["lanzar_tour"] = True
+                    st.rerun()
+                if usuario_provider == "local":
+                    if st.button("Cambiar contraseña", use_container_width=True):
+                        st.session_state["abrir_cambiar_clave"] = True
+                        st.rerun()
+                if st.button("Cerrar sesión", use_container_width=True):
+                    st.session_state.pop("usuario_id", None)
+                    st.session_state["es_sesion_demo"] = False
+                    st.session_state["mostrar_onboarding"] = True
+                    st.session_state["ob_step"] = 1
+                    if usuario_provider == "google" and auth.google_oidc_enabled():
+                        st.logout()
+                    st.rerun()
 
     st.markdown(
         '<hr style="margin: 8px 0 20px 0; border: none; border-top: 1px solid #22262C;">',
@@ -169,6 +208,10 @@ def main() -> None:
     if st.session_state.get("fijo_a_pagar"):
         fijo_sel = st.session_state.pop("fijo_a_pagar")
         ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
+
+    if st.session_state.get("abrir_cambiar_clave"):
+        st.session_state["abrir_cambiar_clave"] = False
+        ui.render_cambiar_clave_dialog(usuario_id, repo)
 
     if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)

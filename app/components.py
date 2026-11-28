@@ -904,7 +904,7 @@ def _render_step_dots(paso: int, total: int = 4) -> None:
 
 
 @st.dialog(" ", width="small")
-def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
+def render_onboarding_dialog(usuarios_demo_df: pd.DataFrame, repo, google_disponible: bool = False) -> None:
     paso = st.session_state.get("ob_step", 1)
     _render_step_dots(paso, 4)
 
@@ -914,49 +914,83 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             'Plat<span style="color:#10B981;">app</span></div>',
             unsafe_allow_html=True,
         )
-        st.markdown("#### Iniciá sesión o creá tu cuenta")
-        st.caption("Ingresá tu mail para retomar tu perfil o configurar uno nuevo.")
+        st.caption("Cada cuenta es privada y se guarda en la nube con tu contraseña.")
 
-        email_in = st.text_input(
-            "Correo electrónico",
-            value=st.session_state.get("ob_email", ""),
-            placeholder="tu@email.com",
-            label_visibility="collapsed",
-        )
+        if google_disponible:
+            if st.button("Continuar con Google", use_container_width=True):
+                st.login("google")
+            st.markdown(
+                "<div style='text-align:center;font-size:0.76rem;color:#8E95A0;margin:6px 0;'>o con tu correo</div>",
+                unsafe_allow_html=True,
+            )
 
-        if st.button("Continuar con mail  →", type="primary", use_container_width=True):
-            email_clean = email_in.strip().lower()
-            if not email_clean or "@" not in email_clean:
-                st.error("Ingresá un correo válido.")
-            else:
-                existente = repo.get_usuario_por_email(email_clean)
-                if existente:
-                    st.session_state["usuario_id"] = int(existente["id"])
-                    st.session_state["mostrar_onboarding"] = False
-                    st.session_state["ob_step"] = 1
-                    st.rerun()
+        t_in, t_reg = st.tabs(["Iniciar sesión", "Crear cuenta"])
+
+        with t_in:
+            in_email = st.text_input("Correo electrónico", placeholder="tu@email.com", key="login_email")
+            in_pass = st.text_input("Contraseña", type="password", placeholder="Tu contraseña", key="login_pass")
+            if st.button("Entrar  →", type="primary", use_container_width=True, key="btn_login"):
+                if not in_email.strip() or not in_pass:
+                    st.error("Completá tu correo y contraseña.")
+                else:
+                    user = repo.authenticate_usuario(in_email, in_pass)
+                    if user is None:
+                        st.error("Correo o contraseña incorrectos.")
+                    else:
+                        st.session_state["usuario_id"] = int(user["id"])
+                        st.session_state["es_sesion_demo"] = False
+                        st.session_state["mostrar_onboarding"] = False
+                        st.session_state["ob_step"] = 1
+                        st.rerun()
+
+        with t_reg:
+            reg_email = st.text_input(
+                "Correo electrónico",
+                value=st.session_state.get("ob_email", ""),
+                placeholder="tu@email.com",
+                key="reg_email",
+            )
+            reg_pass = st.text_input(
+                "Contraseña (mínimo 6 caracteres)",
+                type="password",
+                placeholder="Elegí una clave privada",
+                key="reg_pass",
+            )
+            reg_pass2 = st.text_input(
+                "Repetir contraseña",
+                type="password",
+                placeholder="Repetí tu clave",
+                key="reg_pass2",
+            )
+            if st.button("Continuar  →", type="primary", use_container_width=True, key="btn_reg"):
+                email_clean = reg_email.strip().lower()
+                if not email_clean or "@" not in email_clean:
+                    st.error("Ingresá un correo válido.")
+                elif len(reg_pass) < 6:
+                    st.error("La contraseña debe tener al menos 6 caracteres.")
+                elif reg_pass != reg_pass2:
+                    st.error("Las contraseñas no coinciden.")
+                elif repo.get_usuario_por_email(email_clean) is not None:
+                    st.error("Ese correo ya está registrado. Entrá desde 'Iniciar sesión'.")
                 else:
                     st.session_state["ob_email"] = email_clean
+                    st.session_state["ob_password"] = reg_pass
+                    st.session_state["ob_provider"] = "local"
                     st.session_state["ob_step"] = 2
                     st.rerun()
 
-        if st.button("Continuar con Google", use_container_width=True):
-            st.session_state["ob_email"] = email_in.strip().lower() if "@" in email_in else ""
-            st.session_state["ob_step"] = 2
-            st.rerun()
-        st.caption("Modo local (OAuth 2.0 real previsto para próximas versiones).")
-
-        if not usuarios_df.empty:
+        if not usuarios_demo_df.empty:
             st.divider()
-            st.caption("¿Querés explorar primero con 6 meses de datos de ejemplo?")
-            cols = st.columns(min(len(usuarios_df), 2))
-            for idx, (_, row) in enumerate(usuarios_df.head(2).iterrows()):
+            st.caption("¿Solo querés mirar cómo funciona? Probá sin cuenta (datos ficticios):")
+            cols = st.columns(min(len(usuarios_demo_df), 2))
+            for idx, (_, row) in enumerate(usuarios_demo_df.head(2).iterrows()):
                 if cols[idx].button(
                     f"Demo: {row['nombre']}",
                     key=f"dlg_demo_{int(row['id'])}",
                     use_container_width=True,
                 ):
                     st.session_state["usuario_id"] = int(row["id"])
+                    st.session_state["es_sesion_demo"] = True
                     st.session_state["mostrar_onboarding"] = False
                     st.session_state["ob_step"] = 1
                     st.rerun()
@@ -1000,7 +1034,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
 
         st.markdown(
             "<p style='font-size:0.78rem; color:#8E95A0; margin-top:10px;'>"
-            "Tus datos son anónimos, se guardan únicamente en tu base y no se comparten ni venden a terceros."
+            "Tu cuenta es privada: nadie más puede ver tus ingresos ni gastos, y los datos no se comparten ni venden a terceros."
             "</p>",
             unsafe_allow_html=True,
         )
@@ -1058,15 +1092,46 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
                 sueldo_mensual=sueldo_val,
                 horas_semanales=float(st.session_state.get("ob_horas_val", 40.0)),
                 hormiga_pct_tope=hormiga_pct,
+                password=st.session_state.get("ob_password"),
+                auth_provider=st.session_state.get("ob_provider", "local"),
             )
             st.session_state["usuario_id"] = nuevo_id
+            st.session_state["es_sesion_demo"] = False
             st.session_state["mostrar_onboarding"] = False
             st.session_state["lanzar_tour"] = True
             st.session_state["modo_vista"] = "Inicio"
             st.session_state["ob_step"] = 1
-            for k in ("ob_email", "ob_nombre", "ob_sueldo_txt", "ob_horas_txt", "ob_sueldo_val", "ob_horas_val"):
+            for k in (
+                "ob_email",
+                "ob_password",
+                "ob_provider",
+                "ob_nombre",
+                "ob_sueldo_txt",
+                "ob_horas_txt",
+                "ob_sueldo_val",
+                "ob_horas_val",
+            ):
                 st.session_state.pop(k, None)
             st.rerun()
+
+
+@st.dialog("Cambiar contraseña", width="small")
+def render_cambiar_clave_dialog(usuario_id: int, repo) -> None:
+    p_actual = st.text_input("Contraseña actual", type="password")
+    p_nueva = st.text_input("Nueva contraseña (mínimo 6 caracteres)", type="password")
+    p_rep = st.text_input("Repetir nueva contraseña", type="password")
+    if st.button("Actualizar contraseña", type="primary", use_container_width=True):
+        if len(p_nueva) < 6:
+            st.error("La nueva contraseña debe tener al menos 6 caracteres.")
+        elif p_nueva != p_rep:
+            st.error("Las contraseñas nuevas no coinciden.")
+        else:
+            ok, msg = repo.update_password_usuario(usuario_id, p_actual, p_nueva)
+            if ok:
+                st.success(msg)
+                st.rerun()
+            else:
+                st.error(msg)
 
 
 @st.dialog("Nuevo gasto", width="small")
