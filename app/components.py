@@ -284,7 +284,7 @@ def render_recent_expenses_list(df: pd.DataFrame) -> None:
             f'</div>'
             f'<div style="text-align:right;">'
             f'<div style="font-size:0.95rem;font-weight:700;color:#F8FAFC;">{monto_str}</div>'
-            f'<div style="font-size:0.78rem;color:#93C5FD;">{horas_str}</div>'
+            f'<div style="font-size:0.77rem;color:#93C5FD;">≈ {horas_str} de trabajo</div>'
             f'</div>'
             f'</div>'
         )
@@ -343,27 +343,27 @@ def _streak_tier(dias: int) -> dict:
             "glow": "rgba(239,68,68,0.38)",
             "size": 66,
             "next_target": 14,
-            "next_label": f"Faltan {14 - dias} días para la llama violeta (2 semanas)",
+            "next_label": f"Faltan {14 - dias} días para la llama azul (2 semanas)",
             "base": 7,
         }
     if dias < 30:
         return {
             "nivel": "Racha avanzada",
             "mensaje": "Más de dos semanas cuidando tu plata al máximo.",
-            "outer": "#A855F7",
-            "inner": "#F5D0FE",
-            "glow": "rgba(168,85,247,0.42)",
+            "outer": "#06B6D4",
+            "inner": "#CFFAFE",
+            "glow": "rgba(6,182,212,0.42)",
             "size": 72,
             "next_target": 30,
-            "next_label": f"Faltan {30 - dias} días para la llama azul (1 mes)",
+            "next_label": f"Faltan {30 - dias} días para la llama violeta (1 mes)",
             "base": 14,
         }
     return {
-        "nivel": "Llama azul (1 mes+)",
+        "nivel": "Llama violeta (1 mes+)",
         "mensaje": "Nivel máximo alcanzado: un mes o más sin gastos prescindibles.",
-        "outer": "#06B6D4",
-        "inner": "#CFFAFE",
-        "glow": "rgba(6,182,212,0.45)",
+        "outer": "#9333EA",
+        "inner": "#F5D0FE",
+        "glow": "rgba(147,51,234,0.48)",
         "size": 80,
         "next_target": dias,
         "next_label": "Nivel máximo desbloqueado",
@@ -705,6 +705,40 @@ def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_a
         else:
             repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
             st.session_state["abrir_nuevo_gasto"] = False
+            st.rerun()
+
+
+@st.dialog("Nuevo gasto fijo", width="small")
+def render_nuevo_fijo_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_activos: pd.DataFrame, repo) -> None:
+    f_cats_fijas = cats_activas[cats_activas["tipo"] == "fijo"]
+    if f_cats_fijas.empty:
+        f_cats_fijas = cats_activas
+    fr_cat_map = {r["nombre"]: int(r["id"]) for _, r in f_cats_fijas.iterrows()}
+    fr_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
+
+    fr_nombre = st.text_input("Nombre del compromiso", placeholder="Ej. Alquiler, Gimnasio o Colegio")
+    fr_monto_txt = st.text_input("Monto mensual estimado (ARS)", placeholder="Ej. 450.000")
+    c1, c2 = st.columns(2)
+    fr_cat = c1.selectbox("Rubro fijo", list(fr_cat_map.keys()))
+    fr_mp = c2.selectbox("Medio habitual", list(fr_mp_map.keys()))
+    fr_dia = st.number_input("Día aproximado de vencimiento", min_value=1, max_value=31, value=10)
+
+    if st.button("Guardar gasto fijo", type="primary", use_container_width=True):
+        fr_monto = parse_monto_libre(fr_monto_txt)
+        if not fr_nombre.strip():
+            st.error("Ingresá un nombre para el compromiso.")
+        elif fr_monto is None:
+            st.error("Ingresá un monto válido mayor a 0.")
+        else:
+            repo.insert_fijo_recurrente(
+                usuario_id,
+                fr_cat_map[fr_cat],
+                fr_mp_map[fr_mp],
+                fr_nombre,
+                fr_monto,
+                int(fr_dia),
+            )
+            st.session_state["abrir_nuevo_fijo"] = False
             st.rerun()
 
 
