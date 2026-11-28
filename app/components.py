@@ -1,3 +1,4 @@
+import re
 import pandas as pd
 import streamlit as st
 
@@ -22,6 +23,24 @@ def fmt_horas(horas: float | None) -> str:
     return f"{h} h {m:02d} min"
 
 
+def parse_monto_libre(texto: str) -> float | None:
+    limpio = texto.strip().replace("$", "").replace(" ", "")
+    if not limpio:
+        return None
+    if "," in limpio and "." in limpio:
+        limpio = limpio.replace(".", "").replace(",", ".")
+    elif "." in limpio:
+        partes = limpio.split(".")
+        if all(len(p) == 3 for p in partes[1:]):
+            limpio = "".join(partes)
+    elif "," in limpio:
+        limpio = limpio.replace(",", ".")
+    if not re.match(r"^\d+(\.\d+)?$", limpio):
+        return None
+    valor = float(limpio)
+    return valor if valor > 0 else None
+
+
 def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str) -> None:
     col_t, col_q = st.columns([0.93, 0.07], vertical_alignment="center")
     with col_t:
@@ -30,6 +49,32 @@ def render_section_header(titulo: str, ayuda_titulo: str, ayuda_texto: str) -> N
         with st.popover("?"):
             st.markdown(f"**{ayuda_titulo}**")
             st.markdown(ayuda_texto)
+
+
+def render_hormiga_valor_card(monto_pesos: float, porcentaje: float) -> None:
+    st.markdown(
+        f"""
+        <div style="
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid rgba(59, 130, 246, 0.45);
+            border-radius: 14px;
+            padding: 18px 20px;
+            text-align: center;
+            margin: 8px 0 12px 0;
+        ">
+            <div style="font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: #94A3B8;">
+                Límite por compra
+            </div>
+            <div style="font-size: 2.35rem; font-weight: 800; color: #F8FAFC; line-height: 1.15; margin: 4px 0;">
+                {fmt_ars(monto_pesos)}
+            </div>
+            <div style="font-size: 0.85rem; color: #93C5FD;">
+                {porcentaje:.2f}% de tu ingreso mensual
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _streak_tier(dias: int) -> dict:
@@ -181,98 +226,178 @@ def render_streak_card(
     st.markdown(html, unsafe_allow_html=True)
 
 
-def render_onboarding(usuarios_df: pd.DataFrame, on_crear, on_elegir_demo) -> None:
-    st.markdown(
-        """
-        <div style="max-width: 760px; margin: 0 auto 12px auto;">
-            <h1 style="margin-bottom: 4px;">Configurá tu perfil</h1>
-            <p style="color: #94A3B8; font-size: 1.02rem; margin-top: 0;">
-                Con 3 datos simples adaptamos todas las métricas a tu realidad: cuánto vale tu tiempo,
-                qué cuenta como gasto hormiga para tu bolsillo y cómo proteger tu mes.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
+def _render_step_dots(paso: int, total: int = 4) -> None:
+    dots = "".join(
+        f'<span style="display:inline-block;width:{22 if i == paso else 8}px;height:8px;'
+        f'border-radius:999px;margin:0 3px;background:{"#3B82F6" if i <= paso else "rgba(148,163,184,0.3)"};"></span>'
+        for i in range(1, total + 1)
     )
+    st.markdown(f'<div style="text-align:center;margin-bottom:14px;">{dots}</div>', unsafe_allow_html=True)
 
-    _, col_centro, _ = st.columns([0.12, 0.76, 0.12])
-    with col_centro:
-        with st.container(border=True):
-            st.markdown("### 1. ¿Cómo querés que te llamemos?")
-            nombre = st.text_input(
-                "Tu nombre",
-                placeholder="Ej. Nacho",
-                label_visibility="collapsed",
-            )
 
-            st.markdown("### 2. Tu ingreso y tus horas de trabajo")
-            c1, c2 = st.columns(2)
-            sueldo = c1.number_input(
-                "¿Cuánto cobrás por mes aprox.? (ARS)",
-                min_value=50000.0,
-                max_value=50000000.0,
-                value=1500000.0,
-                step=50000.0,
-            )
-            horas_semana = c2.number_input(
-                "¿Cuántas horas trabajás por semana?",
-                min_value=5.0,
-                max_value=100.0,
-                value=40.0,
-                step=1.0,
-            )
+@st.dialog("Bienvenido", width="small")
+def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
+    paso = st.session_state.get("ob_step", 1)
+    _render_step_dots(paso, 4)
 
-            horas_mes = round(horas_semana * 4.33, 1)
-            valor_hora = sueldo / horas_mes if horas_mes > 0 else 0
-            st.info(
-                f"Trabajás aproximadamente **{horas_mes:.0f} horas por mes** "
-                f"→ cada hora de tu trabajo vale **{fmt_ars(valor_hora)}**."
-            )
+    if paso == 1:
+        st.markdown("#### Iniciá sesión o creá tu cuenta")
+        st.caption("Ingresá tu mail para retomar tu perfil o configurar uno nuevo.")
 
-            h_col, q_col = st.columns([0.9, 0.1], vertical_alignment="center")
-            with h_col:
-                st.markdown("### 3. ¿Hasta qué monto considerás un gasto hormiga?")
-            with q_col:
-                with st.popover("?"):
-                    st.markdown("**¿Qué es el gasto hormiga y por qué conviene frenarlo?**")
-                    st.markdown(
-                        "Son compras chicas y repetidas que parecen inofensivas en el momento "
-                        "(cafés al paso, kiosco, delivery, snacks). Como cada compra cuesta poco, "
-                        "casi no se sienten en el día a día, pero sumadas al mes y al año pueden "
-                        "comerse más de un sueldo entero sin darte cuenta.\n\n"
-                        "Lo definimos como un **porcentaje de tu sueldo** (por defecto **2%**) para que "
-                        "el criterio no quede viejo con la inflación y se adapte a tu ingreso."
-                    )
+        email_in = st.text_input(
+            "Correo electrónico",
+            value=st.session_state.get("ob_email", ""),
+            placeholder="tu@email.com",
+            label_visibility="collapsed",
+        )
 
-            hormiga_pct = st.slider(
-                "Porcentaje de tu sueldo por compra",
-                min_value=0.5,
-                max_value=5.0,
-                value=2.0,
-                step=0.25,
-                format="%.2f%%",
-            )
-            tope_pesos = sueldo * (hormiga_pct / 100.0)
-            st.success(
-                f"Con el **{hormiga_pct:.2f}%** de tu sueldo, cualquier compra prescindible repetida de "
-                f"**{fmt_ars(tope_pesos)} o menos** se marcará como gasto hormiga."
-            )
-
-            b1, b2 = st.columns([0.6, 0.4])
-            if b1.button("Guardar mi perfil y empezar", type="primary", use_container_width=True):
-                if not nombre.strip():
-                    st.error("Ingresá tu nombre para guardar el perfil.")
+        if st.button("Continuar con mail  →", type="primary", use_container_width=True):
+            email_clean = email_in.strip().lower()
+            if not email_clean or "@" not in email_clean:
+                st.error("Ingresá un correo válido.")
+            else:
+                existente = repo.get_usuario_por_email(email_clean)
+                if existente:
+                    st.session_state["usuario_id"] = int(existente["id"])
+                    st.session_state["mostrar_onboarding"] = False
+                    st.session_state["ob_step"] = 1
+                    st.rerun()
                 else:
-                    on_crear(nombre.strip(), sueldo, horas_semana, hormiga_pct)
+                    st.session_state["ob_email"] = email_clean
+                    st.session_state["ob_step"] = 2
+                    st.rerun()
 
-            if not usuarios_df.empty:
-                st.divider()
-                st.caption("¿Querés explorar primero con 6 meses de datos de ejemplo?")
-                demo_cols = st.columns(min(len(usuarios_df), 3))
-                for idx, (_, row) in enumerate(usuarios_df.head(3).iterrows()):
-                    if demo_cols[idx].button(
-                        f"Entrar como {row['nombre']}",
-                        key=f"demo_btn_{int(row['id'])}",
-                        use_container_width=True,
-                    ):
-                        on_elegir_demo(int(row["id"]))
+        if st.button("Continuar con Google", use_container_width=True):
+            st.session_state["ob_email"] = email_in.strip().lower() if "@" in email_in else ""
+            st.session_state["ob_step"] = 2
+            st.rerun()
+        st.caption("Acceso con Google en modo demo local (OAuth 2.0 real fuera de alcance en v1).")
+
+        if not usuarios_df.empty:
+            st.divider()
+            st.caption("¿Solo querés mirar cómo funciona con datos cargados?")
+            cols = st.columns(min(len(usuarios_df), 2))
+            for idx, (_, row) in enumerate(usuarios_df.head(2).iterrows()):
+                if cols[idx].button(
+                    f"Demo: {row['nombre']}",
+                    key=f"dlg_demo_{int(row['id'])}",
+                    use_container_width=True,
+                ):
+                    st.session_state["usuario_id"] = int(row["id"])
+                    st.session_state["mostrar_onboarding"] = False
+                    st.session_state["ob_step"] = 1
+                    st.rerun()
+
+    elif paso == 2:
+        st.markdown("#### ¿Cómo querés que te llamemos?")
+        nombre_in = st.text_input(
+            "Nombre",
+            value=st.session_state.get("ob_nombre", ""),
+            placeholder="Ej. Nacho",
+            label_visibility="collapsed",
+        )
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        c_back, c_next = st.columns(2)
+        if c_back.button("←  Volver", use_container_width=True):
+            st.session_state["ob_nombre"] = nombre_in
+            st.session_state["ob_step"] = 1
+            st.rerun()
+        if c_next.button("Siguiente  →", type="primary", use_container_width=True):
+            if not nombre_in.strip():
+                st.error("Contanos cómo te llamás para continuar.")
+            else:
+                st.session_state["ob_nombre"] = nombre_in.strip()
+                st.session_state["ob_step"] = 3
+                st.rerun()
+
+    elif paso == 3:
+        st.markdown("#### ¿Cuánto ganás por mes aproximadamente?")
+        sueldo_in = st.text_input(
+            "Ingreso mensual (ARS)",
+            value=st.session_state.get("ob_sueldo_txt", ""),
+            placeholder="Ej. 1.500.000",
+        )
+
+        horas_in = st.text_input(
+            "¿Cuántas horas trabajás por semana?",
+            value=st.session_state.get("ob_horas_txt", ""),
+            placeholder="Ej. 40",
+        )
+
+        st.markdown(
+            "<p style='font-size:0.78rem; color:#94A3B8; margin-top:10px;'>"
+            "🔒 Tus datos son anónimos, se guardan únicamente en tu base local y no se comparten ni venden a terceros."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+
+        c_back, c_next = st.columns(2)
+        if c_back.button("←  Volver", use_container_width=True):
+            st.session_state["ob_sueldo_txt"] = sueldo_in
+            st.session_state["ob_horas_txt"] = horas_in
+            st.session_state["ob_step"] = 2
+            st.rerun()
+        if c_next.button("Siguiente  →", type="primary", use_container_width=True):
+            sueldo_val = parse_monto_libre(sueldo_in)
+            horas_val = parse_monto_libre(horas_in)
+            if sueldo_val is None:
+                st.error("Ingresá un monto mensual válido (ej. 1.500.000).")
+            elif horas_val is None or horas_val > 168:
+                st.error("Ingresá tus horas semanales (entre 1 y 168, ej. 40).")
+            else:
+                st.session_state["ob_sueldo_txt"] = sueldo_in
+                st.session_state["ob_horas_txt"] = horas_in
+                st.session_state["ob_sueldo_val"] = sueldo_val
+                st.session_state["ob_horas_val"] = horas_val
+                st.session_state["ob_step"] = 4
+                st.rerun()
+
+    elif paso == 4:
+        h_col, q_col = st.columns([0.86, 0.14], vertical_alignment="center")
+        with h_col:
+            st.markdown("#### Definí tu gasto hormiga")
+        with q_col:
+            with st.popover("?"):
+                st.markdown("**¿Qué es el gasto hormiga y por qué eliminarlo?**")
+                st.markdown(
+                    "Son compras chicas y frecuentes que parecen inofensivas (café al paso, kiosco, delivery). "
+                    "Cada una cuesta poco, pero repetidas todo el mes terminan llevándose una parte enorme de tu sueldo.\n\n"
+                    "Arranca en **2% de tu ingreso** para que no quede desactualizado con la inflación, pero podés ajustarlo a tu criterio."
+                )
+
+        sueldo_val = float(st.session_state.get("ob_sueldo_val", 1500000.0))
+        hormiga_pct = st.session_state.get("ob_hormiga_pct", 2.0)
+
+        hormiga_pct = st.slider(
+            "Porcentaje del ingreso",
+            min_value=0.5,
+            max_value=5.0,
+            value=float(hormiga_pct),
+            step=0.25,
+            format="%.2f%%",
+            label_visibility="collapsed",
+        )
+        st.session_state["ob_hormiga_pct"] = hormiga_pct
+
+        render_hormiga_valor_card(sueldo_val * (hormiga_pct / 100.0), hormiga_pct)
+        st.caption("Mové el control para elegir desde qué monto querés que detectemos tus gastos hormiga.")
+
+        c_back, c_finish = st.columns(2)
+        if c_back.button("←  Volver", use_container_width=True):
+            st.session_state["ob_step"] = 3
+            st.rerun()
+        if c_finish.button("Empezar  →", type="primary", use_container_width=True):
+            nuevo_id = repo.create_usuario_con_onboarding(
+                nombre=st.session_state["ob_nombre"],
+                email=st.session_state.get("ob_email"),
+                sueldo_mensual=sueldo_val,
+                horas_semanales=float(st.session_state["ob_horas_val"]),
+                hormiga_pct_tope=hormiga_pct,
+            )
+            st.session_state["usuario_id"] = nuevo_id
+            st.session_state["mostrar_onboarding"] = False
+            st.session_state["ob_step"] = 1
+            for k in ("ob_email", "ob_nombre", "ob_sueldo_txt", "ob_horas_txt", "ob_sueldo_val", "ob_horas_val"):
+                st.session_state.pop(k, None)
+            st.rerun()

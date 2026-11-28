@@ -14,6 +14,15 @@ st.set_page_config(
     layout="wide",
 )
 
+st.markdown(
+    """
+    <style>
+        button.step-up, button.step-down { display: none !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 
 def style_fig(fig: go.Figure, title: str, yaxis_title: str = "") -> go.Figure:
     fig.update_layout(
@@ -37,29 +46,19 @@ def main() -> None:
         st.error(f"No se pudo conectar a PostgreSQL: {exc}")
         st.stop()
 
-    if "vista" not in st.session_state:
-        st.session_state["vista"] = "onboarding"
+    if "mostrar_onboarding" not in st.session_state:
+        st.session_state["mostrar_onboarding"] = True
+    if "ob_step" not in st.session_state:
+        st.session_state["ob_step"] = 1
     if "usuario_id" not in st.session_state and not usuarios_df.empty:
         st.session_state["usuario_id"] = int(usuarios_df.iloc[0]["id"])
 
-    if st.session_state["vista"] == "onboarding":
-        def _crear_perfil(nombre: str, sueldo: float, horas_sem: float, hormiga_pct: float) -> None:
-            nuevo_id = repo.create_usuario_con_onboarding(nombre, sueldo, horas_sem, hormiga_pct)
-            st.session_state["usuario_id"] = nuevo_id
-            st.session_state["vista"] = "dashboard"
-            st.rerun()
-
-        def _elegir_demo(uid: int) -> None:
-            st.session_state["usuario_id"] = uid
-            st.session_state["vista"] = "dashboard"
-            st.rerun()
-
-        ui.render_onboarding(usuarios_df, _crear_perfil, _elegir_demo)
-        return
+    if st.session_state["mostrar_onboarding"]:
+        ui.render_onboarding_dialog(usuarios_df, repo)
 
     if usuarios_df.empty:
-        st.session_state["vista"] = "onboarding"
-        st.rerun()
+        st.info("Configurá tu perfil para empezar a registrar tus gastos.")
+        return
 
     usuario_map = {int(r["id"]): r for _, r in usuarios_df.iterrows()}
     if st.session_state.get("usuario_id") not in usuario_map:
@@ -81,8 +80,9 @@ def main() -> None:
         hormiga_guardada = float(usuario_row["hormiga_pct_tope"])
         horas_sem_guardadas = float(usuario_row["horas_semanales"])
 
-        if st.button("Configurar nuevo perfil", use_container_width=True):
-            st.session_state["vista"] = "onboarding"
+        if st.button("Iniciar sesión / crear perfil", use_container_width=True):
+            st.session_state["ob_step"] = 1
+            st.session_state["mostrar_onboarding"] = True
             st.rerun()
 
         st.divider()
@@ -312,14 +312,13 @@ def main() -> None:
             "Son compras prescindibles de monto bajo que se repiten varias veces al mes "
             "(café al paso, kiosco, delivery). Como cada una parece barata, pasan desapercibidas, "
             "pero al año pueden sumar el equivalente a uno o varios sueldos.\n\n"
-            "Mové el control para elegir qué porcentaje de tu sueldo considerás 'chico' y mirá "
-            "al instante cuánta plata representa por compra.",
+            "Mové el control para ajustar cuánto dinero por compra considerás gasto hormiga.",
         )
 
-        sl_col, btn_col = st.columns([0.75, 0.25], vertical_alignment="bottom")
-        with sl_col:
+        val_col, ctrl_col = st.columns([0.42, 0.58], vertical_alignment="center")
+        with ctrl_col:
             hormiga_pct_ui = st.slider(
-                "Definí tu tope de gasto hormiga (% de tu sueldo por compra)",
+                "Ajustá el límite (% de tu sueldo)",
                 min_value=0.5,
                 max_value=5.0,
                 value=float(min(max(hormiga_guardada, 0.5), 5.0)),
@@ -327,18 +326,16 @@ def main() -> None:
                 format="%.2f%%",
                 key=f"slider_hormiga_{usuario_id}",
             )
-        with btn_col:
-            if st.button("Guardar este tope", use_container_width=True):
+            if st.button("Guardar este límite en mi perfil"):
                 repo.update_preferencias_usuario(usuario_id, horas_sem_guardadas, hormiga_pct_ui)
-                st.success("Preferencia guardada.")
+                st.success("Límite guardado.")
                 st.rerun()
 
-        if ingreso_ref > 0:
-            tope_live = ingreso_ref * (hormiga_pct_ui / 100.0)
-            st.info(
-                f"Con tu sueldo de **{ui.fmt_ars(ingreso_ref)}**, el **{hormiga_pct_ui:.2f}%** equivale a "
-                f"**{ui.fmt_ars(tope_live)} por compra** (con al menos {hormiga_freq} compras al mes en el mismo rubro)."
-            )
+        with val_col:
+            if ingreso_ref > 0:
+                ui.render_hormiga_valor_card(ingreso_ref * (hormiga_pct_ui / 100.0), hormiga_pct_ui)
+            else:
+                st.info("Cargá tu ingreso mensual para ver el límite en pesos.")
 
         hormiga_df = repo.get_gasto_hormiga(
             usuario_id, fecha_desde, fecha_hasta, hormiga_pct_ui / 100.0, hormiga_freq
@@ -380,7 +377,7 @@ def main() -> None:
             )
             st.dataframe(tabla_h, use_container_width=True, hide_index=True)
         else:
-            st.success("No se detectaron gastos hormiga con este límite. ¡Buen control!")
+            st.success("No se detectaron gastos hormiga con este límite.")
 
         st.divider()
         est_df = repo.get_estacionalidad(usuario_id, fecha_desde, fecha_hasta)
@@ -530,35 +527,42 @@ def main() -> None:
             with st.form("form_nuevo_gasto", clear_on_submit=True):
                 g_c1, g_c2 = st.columns(2)
                 g_fecha = g_c1.date_input("Fecha", value=date.today())
-                g_monto = g_c2.number_input("Monto (ARS)", min_value=1.0, step=500.0, value=10000.0)
+                g_monto_txt = g_c2.text_input("Monto (ARS)", placeholder="Ej. 15.000")
                 g_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
                 g_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
                 g_cat = g_c1.selectbox("Rubro", list(g_cat_map.keys()))
                 g_mp = g_c2.selectbox("Medio de pago", list(g_mp_map.keys()))
-                g_desc = st.text_input("Detalle (opcional)")
+                g_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Supermercado de la semana")
                 if st.form_submit_button("Guardar gasto", type="primary"):
-                    repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
-                    st.success("Gasto guardado.")
-                    st.rerun()
+                    g_monto = ui.parse_monto_libre(g_monto_txt)
+                    if g_monto is None:
+                        st.error("Ingresá un monto válido mayor a 0.")
+                    else:
+                        repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
+                        st.success("Gasto guardado.")
+                        st.rerun()
 
         with sub_ingreso:
             with st.form("form_nuevo_ingreso", clear_on_submit=True):
                 i_c1, i_c2, i_c3 = st.columns(3)
                 i_fecha = i_c1.date_input("Fecha de cobro", value=date.today())
-                i_monto = i_c2.number_input("Monto neto (ARS)", min_value=1.0, step=10000.0, value=1500000.0)
-                horas_mes_def = round(horas_sem_guardadas * 4.33, 1)
-                i_horas = i_c3.number_input(
+                i_monto_txt = i_c2.text_input("Monto neto (ARS)", placeholder="Ej. 1.500.000")
+                i_horas_txt = i_c3.text_input(
                     "Horas trabajadas en el mes",
-                    min_value=1.0,
-                    max_value=744.0,
-                    step=1.0,
-                    value=min(horas_mes_def, 744.0),
+                    placeholder=f"Ej. {round(horas_sem_guardadas * 4.33):.0f}",
                 )
-                i_desc = st.text_input("Detalle (ej. Sueldo mensual)")
+                i_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Sueldo mensual")
                 if st.form_submit_button("Guardar ingreso", type="primary"):
-                    repo.insert_ingreso(usuario_id, i_monto, i_fecha, i_horas, i_desc)
-                    st.success("Ingreso guardado.")
-                    st.rerun()
+                    i_monto = ui.parse_monto_libre(i_monto_txt)
+                    i_horas = ui.parse_monto_libre(i_horas_txt)
+                    if i_monto is None:
+                        st.error("Ingresá un monto válido mayor a 0.")
+                    elif i_horas is None or i_horas > 744:
+                        st.error("Ingresá una cantidad de horas válida (entre 1 y 744).")
+                    else:
+                        repo.insert_ingreso(usuario_id, i_monto, i_fecha, i_horas, i_desc)
+                        st.success("Ingreso guardado.")
+                        st.rerun()
 
         with sub_csv:
             st.write("Subí un archivo CSV con las columnas: `fecha, categoria, medio_pago, monto, descripcion` (opcional).")
@@ -581,7 +585,7 @@ def main() -> None:
             with cat_col:
                 st.markdown("#### Rubros")
                 with st.form("form_nueva_cat", clear_on_submit=True):
-                    c_nom = st.text_input("Nombre del rubro")
+                    c_nom = st.text_input("Nombre del rubro", placeholder="Ej. Mascotas")
                     c_tipo = st.selectbox("Tipo", ["variable", "fijo"])
                     c_presc = st.checkbox("Es prescindible (cuenta para la racha)", value=True)
                     if st.form_submit_button("Crear rubro"):
@@ -607,12 +611,16 @@ def main() -> None:
                 st.markdown("#### Inflación mensual (IPC)")
                 with st.form("form_ipc", clear_on_submit=True):
                     ipc_mes = st.date_input("Mes", value=date.today().replace(day=1))
-                    ipc_ind = st.number_input("Índice nivel general", min_value=1.0, step=10.0, value=9500.0, format="%.4f")
+                    ipc_ind_txt = st.text_input("Índice nivel general", placeholder="Ej. 9500.0000")
                     ipc_fuente = st.text_input("Fuente", value="INDEC")
                     if st.form_submit_button("Guardar IPC"):
-                        repo.upsert_ipc(ipc_mes, ipc_ind, ipc_fuente)
-                        st.success("IPC actualizado.")
-                        st.rerun()
+                        ipc_ind = ui.parse_monto_libre(ipc_ind_txt)
+                        if ipc_ind is None:
+                            st.error("Ingresá un valor de índice válido.")
+                        else:
+                            repo.upsert_ipc(ipc_mes, ipc_ind, ipc_fuente)
+                            st.success("IPC actualizado.")
+                            st.rerun()
                 st.dataframe(
                     repo.get_ipc_mensual().rename(
                         columns={"mes": "Mes", "indice": "Índice", "variacion_mensual_pct": "Variación %", "fuente": "Fuente"}
@@ -627,11 +635,15 @@ def main() -> None:
                     pr_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
                     pr_cat = st.selectbox("Rubro", list(pr_cat_map.keys()))
                     pr_mes = st.date_input("Mes", value=mes_actual)
-                    pr_tope = st.number_input("Tope mensual (ARS)", min_value=1000.0, step=5000.0, value=150000.0)
+                    pr_tope_txt = st.text_input("Tope mensual (ARS)", placeholder="Ej. 150.000")
                     if st.form_submit_button("Guardar límite"):
-                        repo.upsert_presupuesto(usuario_id, pr_cat_map[pr_cat], pr_mes, pr_tope)
-                        st.success("Límite guardado.")
-                        st.rerun()
+                        pr_tope = ui.parse_monto_libre(pr_tope_txt)
+                        if pr_tope is None:
+                            st.error("Ingresá un monto tope válido.")
+                        else:
+                            repo.upsert_presupuesto(usuario_id, pr_cat_map[pr_cat], pr_mes, pr_tope)
+                            st.success("Límite guardado.")
+                            st.rerun()
 
 
 if __name__ == "__main__":

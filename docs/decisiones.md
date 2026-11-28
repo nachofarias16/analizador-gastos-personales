@@ -82,8 +82,8 @@ Este documento registra las decisiones técnicas relevantes del proyecto, las al
 - **Estado:** Aceptada
 - **Contexto:** Tras probar la primera versión del dashboard, se identificó que términos como *z-score*, *es_estimado* o *gasto nominal vs. real* sin contexto resultan demasiado técnicos para una persona común, que es el usuario principal del sistema. Además, el umbral de gasto hormiga en porcentaje adquiere sentido real cuando el usuario ve en tiempo real cuántos pesos representa sobre su sueldo.
 - **Decisión:**
-  1. Agregar `horas_semanales` (`<= 168`) y `hormiga_pct_tope` (`0 < x <= 20`, default `2.00%`) a `usuarios` para persistir la configuración inicial del onboarding. El sueldo mensual no se duplica en `usuarios`: se registra como fila en `ingresos` para preservar 3FN.
-  2. Incorporar un flujo de configuración inicial (nombre, sueldo mensual, horas por semana y umbral interactivo de gasto hormiga) manteniendo acceso rápido a perfiles de demostración.
+  1. Agregar `email` (opcional y único), `horas_semanales` (`<= 168`) y `hormiga_pct_tope` (`0 < x <= 20`, default `2.00%`) a `usuarios` para identificar perfiles y persistir la configuración inicial. El sueldo mensual no se duplica en `usuarios`: se registra como fila en `ingresos` para preservar 3FN.
+  2. Implementar un onboarding modal paso a paso (`@st.dialog`) sobre el fondo de la aplicación: acceso por mail/Google (en modo local; OAuth 2.0 real queda fuera de alcance en v1), nombre, sueldo y horas semanales con placeholders sin valores pre-rellenados y aviso de privacidad, y definición visual del gasto hormiga destacando en grande el monto equivalente en pesos.
   3. Reemplazar la jerga estadística visible por lenguaje cotidiano, acompañar cada concepto clave con un botón de ayuda (`?`) y representar la racha sin gastos prescindibles con un indicador visual progresivo por niveles (días, semanas y meses).
 - **Consecuencias:** La capa analítica en PostgreSQL mantiene exactamente el mismo rigor técnico, mientras que la interfaz resulta comprensible y accionable para cualquier usuario final.
 
