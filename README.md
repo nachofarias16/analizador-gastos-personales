@@ -12,7 +12,7 @@ En desarrollo. Plan de implementación por etapas:
 - [x] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
 - [x] Serie de IPC mensual y datos de prueba reproducibles
 - [x] Consultas analíticas SQL (8 métricas principales + alertas de presupuesto)
-- [ ] Dashboard interactivo e importación CSV en Streamlit
+- [x] Dashboard interactivo e importación CSV en Streamlit
 - [ ] Pruebas de rendimiento (50.000 registros) y documentación final
 
 ## Documentación
@@ -22,12 +22,15 @@ En desarrollo. Plan de implementación por etapas:
 - [Modelo de datos, diagrama ER y diccionario](docs/modelo-datos.md)
 - [Catálogo de consultas analíticas SQL](docs/consultas.md)
 
-## Inicio rápido (base de datos)
+## Inicio rápido
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose up -d --build
 ```
+
+- **Dashboard Streamlit:** `http://localhost:8501`
+- **PostgreSQL 16:** `localhost:5432`
 
 Al iniciar por primera vez con un volumen limpio, PostgreSQL ejecuta automáticamente el esquema (`db/schema.sql`), los índices (`db/indexes.sql`), la serie de IPC (`db/seeds/01_ipc_mensual.sql`) y 6 meses de datos de prueba reproducibles (`db/seeds/02_datos_prueba.sql`).
 

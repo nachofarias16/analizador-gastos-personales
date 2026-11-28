@@ -1,0 +1,290 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+import pandas as pd
+
+from app.db import execute_write, fetch_df, get_connection, run_query_file
+
+
+def get_usuarios() -> pd.DataFrame:
+    return fetch_df("SELECT id, nombre, moneda_base FROM usuarios ORDER BY id")
+
+
+def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
+    where = "WHERE activa = TRUE" if solo_activas else ""
+    return fetch_df(
+        f"SELECT id, nombre, tipo, prescindible, activa FROM categorias {where} ORDER BY activa DESC, nombre"
+    )
+
+
+def get_medios_pago(solo_activos: bool = True) -> pd.DataFrame:
+    where = "WHERE activo = TRUE" if solo_activos else ""
+    return fetch_df(
+        f"SELECT id, nombre, tipo, activo FROM medios_pago {where} ORDER BY nombre"
+    )
+
+
+def get_ipc_mensual() -> pd.DataFrame:
+    return fetch_df(
+        """
+        SELECT
+            mes,
+            indice,
+            ROUND(((indice / LAG(indice) OVER (ORDER BY mes)) - 1) * 100, 2) AS variacion_mensual_pct,
+            fuente
+        FROM ipc_mensual
+        ORDER BY mes DESC
+        """
+    )
+
+
+def get_rango_fechas_usuario(usuario_id: int) -> tuple[date, date]:
+    df = fetch_df(
+        "SELECT MIN(fecha) AS min_f, MAX(fecha) AS max_f FROM gastos WHERE usuario_id = %s",
+        (usuario_id,),
+    )
+    if df.empty or pd.isna(df.loc[0, "min_f"]):
+        hoy = date.today()
+        return date(hoy.year, 1, 1), hoy
+    return df.loc[0, "min_f"], df.loc[0, "max_f"]
+
+
+def get_meses_disponibles(usuario_id: int) -> list[date]:
+    df = fetch_df(
+        """
+        SELECT DISTINCT DATE_TRUNC('month', fecha)::DATE AS mes
+        FROM gastos
+        WHERE usuario_id = %s
+        ORDER BY mes DESC
+        """,
+        (usuario_id,),
+    )
+    return list(df["mes"])
+
+
+def get_gasto_real_vs_nominal(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
+    return run_query_file(
+        "01_gasto_real_vs_nominal.sql",
+        {"usuario_id": usuario_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
+    )
+
+
+def get_costo_horas_trabajo(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
+    return run_query_file(
+        "02_costo_horas_trabajo.sql",
+        {"usuario_id": usuario_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
+    )
+
+
+def get_gasto_hormiga(
+    usuario_id: int,
+    fecha_desde: date,
+    fecha_hasta: date,
+    pct_ingreso: float = 0.02,
+    min_freq: int = 4,
+) -> pd.DataFrame:
+    return run_query_file(
+        "03_gasto_hormiga.sql",
+        {
+            "usuario_id": usuario_id,
+            "fecha_desde": fecha_desde,
+            "fecha_hasta": fecha_hasta,
+            "hormiga_pct_ingreso": pct_ingreso,
+            "hormiga_min_freq": min_freq,
+        },
+    )
+
+
+def get_estacionalidad(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
+    return run_query_file(
+        "04_dia_semana_y_momento_mes.sql",
+        {"usuario_id": usuario_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
+    )
+
+
+def get_rachas(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
+    return run_query_file(
+        "05_racha_sin_prescindibles.sql",
+        {"usuario_id": usuario_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
+    )
+
+
+def get_fijos_vs_variables(usuario_id: int, fecha_desde: date, fecha_hasta: date) -> pd.DataFrame:
+    return run_query_file(
+        "06_fijos_vs_variables.sql",
+        {"usuario_id": usuario_id, "fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta},
+    )
+
+
+def get_proyeccion_fin_de_mes(usuario_id: int, mes_analisis: date | None = None) -> pd.DataFrame:
+    return run_query_file(
+        "07_proyeccion_fin_de_mes.sql",
+        {"usuario_id": usuario_id, "mes_analisis": mes_analisis},
+    )
+
+
+def get_gastos_anomalos(
+    usuario_id: int,
+    fecha_desde: date,
+    fecha_hasta: date,
+    umbral_z: float = 2.0,
+) -> pd.DataFrame:
+    return run_query_file(
+        "08_gastos_anomalos.sql",
+        {
+            "usuario_id": usuario_id,
+            "fecha_desde": fecha_desde,
+            "fecha_hasta": fecha_hasta,
+            "umbral_zscore": umbral_z,
+        },
+    )
+
+
+def get_alertas_presupuesto(usuario_id: int, mes: date) -> pd.DataFrame:
+    return run_query_file(
+        "09_alertas_presupuesto.sql",
+        {"usuario_id": usuario_id, "mes_presupuesto": mes},
+    )
+
+
+def insert_gasto(
+    usuario_id: int,
+    categoria_id: int,
+    medio_pago_id: int,
+    monto: float,
+    fecha: date,
+    descripcion: str | None,
+) -> None:
+    execute_write(
+        """
+        INSERT INTO gastos (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion or None),
+    )
+
+
+def insert_ingreso(
+    usuario_id: int,
+    monto: float,
+    fecha: date,
+    horas_trabajadas: float,
+    descripcion: str | None,
+) -> None:
+    execute_write(
+        """
+        INSERT INTO ingresos (usuario_id, monto, fecha, horas_trabajadas, descripcion)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (usuario_id, monto, fecha, horas_trabajadas, descripcion or None),
+    )
+
+
+def create_categoria(nombre: str, tipo: str, prescindible: bool) -> None:
+    execute_write(
+        """
+        INSERT INTO categorias (nombre, tipo, prescindible)
+        VALUES (%s, %s, %s)
+        """,
+        (nombre.strip(), tipo, prescindible),
+    )
+
+
+def toggle_categoria(categoria_id: int, activa: bool) -> None:
+    execute_write(
+        "UPDATE categorias SET activa = %s WHERE id = %s",
+        (activa, categoria_id),
+    )
+
+
+def upsert_ipc(mes: date, indice: float, fuente: str = "INDEC") -> None:
+    primer_dia = date(mes.year, mes.month, 1)
+    execute_write(
+        """
+        INSERT INTO ipc_mensual (mes, indice, fuente)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (mes) DO UPDATE SET
+            indice = EXCLUDED.indice,
+            fuente = EXCLUDED.fuente,
+            actualizado_en = CURRENT_TIMESTAMP
+        """,
+        (primer_dia, indice, fuente.strip() or "INDEC"),
+    )
+
+
+def upsert_presupuesto(usuario_id: int, categoria_id: int, mes: date, monto_tope: float) -> None:
+    primer_dia = date(mes.year, mes.month, 1)
+    execute_write(
+        """
+        INSERT INTO presupuestos (usuario_id, categoria_id, mes, monto_tope)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (usuario_id, categoria_id, mes) DO UPDATE SET
+            monto_tope = EXCLUDED.monto_tope
+        """,
+        (usuario_id, categoria_id, primer_dia, monto_tope),
+    )
+
+
+def importar_gastos_csv(usuario_id: int, df_csv: pd.DataFrame) -> tuple[int, list[str]]:
+    columnas_requeridas = {"fecha", "categoria", "medio_pago", "monto"}
+    faltantes = columnas_requeridas - set(df_csv.columns.str.strip().str.lower())
+    if faltantes:
+        return 0, [f"Faltan columnas obligatorias: {', '.join(sorted(faltantes))}"]
+
+    df_norm = df_csv.copy()
+    df_norm.columns = df_norm.columns.str.strip().str.lower()
+
+    cats_df = get_categorias(solo_activas=True)
+    mps_df = get_medios_pago(solo_activos=True)
+    cat_map = {str(r["nombre"]).strip().lower(): int(r["id"]) for _, r in cats_df.iterrows()}
+    mp_map = {str(r["nombre"]).strip().lower(): int(r["id"]) for _, r in mps_df.iterrows()}
+
+    filas_validas: list[tuple] = []
+    errores: list[str] = []
+
+    for idx, row in df_norm.iterrows():
+        nro_fila = idx + 2
+        try:
+            fecha_val = pd.to_datetime(row["fecha"]).date()
+        except Exception:
+            errores.append(f"Fila {nro_fila}: fecha inválida ({row['fecha']}).")
+            continue
+
+        cat_key = str(row["categoria"]).strip().lower()
+        if cat_key not in cat_map:
+            errores.append(f"Fila {nro_fila}: categoría inexistente o inactiva ('{row['categoria']}').")
+            continue
+
+        mp_key = str(row["medio_pago"]).strip().lower()
+        if mp_key not in mp_map:
+            errores.append(f"Fila {nro_fila}: medio de pago inexistente o inactivo ('{row['medio_pago']}').")
+            continue
+
+        try:
+            monto_val = Decimal(str(row["monto"]).strip().replace(",", "."))
+            if monto_val <= 0:
+                raise InvalidOperation()
+        except InvalidOperation:
+            errores.append(f"Fila {nro_fila}: monto debe ser un número positivo ({row['monto']}).")
+            continue
+
+        desc_val = None
+        if "descripcion" in df_norm.columns and pd.notna(row["descripcion"]):
+            desc_val = str(row["descripcion"]).strip() or None
+
+        filas_validas.append(
+            (usuario_id, cat_map[cat_key], mp_map[mp_key], monto_val, fecha_val, desc_val)
+        )
+
+    if filas_validas:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO gastos (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    filas_validas,
+                )
+            conn.commit()
+
+    return len(filas_validas), errores
