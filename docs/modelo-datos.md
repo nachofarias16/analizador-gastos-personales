@@ -9,9 +9,12 @@ erDiagram
     usuarios ||--o{ gastos : registra
     usuarios ||--o{ ingresos : percibe
     usuarios ||--o{ presupuestos : define
+    usuarios ||--o{ gastos_fijos_recurrentes : declara
     categorias ||--o{ gastos : clasifica
     categorias ||--o{ presupuestos : limita
+    categorias ||--o{ gastos_fijos_recurrentes : agrupa
     medios_pago ||--o{ gastos : utiliza
+    medios_pago ||--o{ gastos_fijos_recurrentes : "medio habitual"
     ipc_mensual ||..o{ gastos : "ajusta por mes (DATE_TRUNC)"
 
     usuarios {
@@ -73,6 +76,18 @@ erDiagram
         int categoria_id FK
         date mes
         numeric monto_tope
+    }
+
+    gastos_fijos_recurrentes {
+        int id PK
+        int usuario_id FK
+        int categoria_id FK
+        int medio_pago_id FK
+        varchar nombre
+        numeric monto_estimado
+        smallint dia_vencimiento
+        boolean activo
+        timestamptz creado_en
     }
 ```
 

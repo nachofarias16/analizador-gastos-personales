@@ -36,6 +36,7 @@ Cada decisión relevante del proyecto (alternativas descartadas y consecuencias)
 | **Proyección de fin de mes** | Extrapola el ritmo diario **solo sobre gastos variables** y suma `GREATEST(fijos_pagados, fijos_mes_anterior)` | Evita el error de extrapolar linealmente el alquiler pagado en los primeros días del mes. |
 | **Sin duplicación de SQL** | Un único set de scripts en `queries/` parametrizados vía `current_setting('app.*', true)` | Se ejecutan directo con `psql -f` para auditoría y desde Python vía `set_config(..., true)` dentro de la transacción. |
 | **Diseño centrado en el usuario** | Onboarding modal por pasos + pantalla de inicio limpia (*progressive disclosure*) | Oculta la jerga estadística (*z-score*, *gaps & islands*) en el uso diario, manteniendo todas las métricas a un clic (ADR-007). |
+| **Fijos recurrentes automáticos (v2)** | Tabla `gastos_fijos_recurrentes` + índice parcial activo + estimación por historial ajustado por IPC | Descuenta compromisos fijos desde el día 1 y autoajusta las estimaciones con pagos previos sin volver a preguntar cada mes (ADR-008). |
 
 ---
 
@@ -132,6 +133,7 @@ Cada métrica reside en su propio archivo en [queries/](queries/) y está docume
 | 07 | [07_proyeccion_fin_de_mes.sql](queries/07_proyeccion_fin_de_mes.sql) | Proyección de cierre de mes y alerta de déficit | Suma acumulada con ventana, separación fijos/variables |
 | 08 | [08_gastos_anomalos.sql](queries/08_gastos_anomalos.sql) | Detección de compras atípicas por categoría | `AVG() OVER`, `STDDEV_SAMP() OVER`, z-score con muestra mínima |
 | 09 | [09_alertas_presupuesto.sql](queries/09_alertas_presupuesto.sql) | Semáforo mensual de presupuestos (≥ 80% / ≥ 100%) | Agregación mensual y clasificación por umbrales |
+| 10 | [10_fijos_recurrentes_estimados.sql](queries/10_fijos_recurrentes_estimados.sql) | Compromisos fijos pendientes con estimación automática por historial e IPC | `ROW_NUMBER`, `FILTER`, factor IPC, `origen_estimacion` |
 
 ---
 
@@ -219,9 +221,9 @@ docker exec gastos_postgres psql -v ON_ERROR_STOP=1 -U postgres -d gastos_person
 
 ## Roadmap v2
 
-Funcionalidades identificadas durante las pruebas de uso y planificadas fuera del alcance de v1:
+Evolución planificada a partir del uso real:
 
-- **Gastos fijos recurrentes en el onboarding:** guiar al usuario nuevo en la carga inicial de compromisos mensuales (alquiler, servicios, suscripciones, gimnasio, cuota escolar) y proyectar automáticamente su valor estimado a partir del historial de meses anteriores.
-- **Autenticación con OAuth 2.0:** reemplazar el acceso por correo en modo local por inicio de sesión real con Google.
-- **Multimoneda (ARS / USD):** incorporar tabla de cotización histórica para registrar gastos o ahorros en dólares.
-- **Paginación en consultas detalladas:** agregar paginación e índice `(usuario_id, fecha DESC, id DESC)` para listados de decenas de miles de registros.
+- [x] **Gastos fijos recurrentes en el onboarding:** carga inicial guiada de compromisos mensuales (alquiler, servicios, suscripciones, gimnasio, cuota escolar) con estimación automática basada en meses anteriores ajustada por IPC y confirmación de pago en un clic.
+- [ ] **Autenticación con OAuth 2.0:** reemplazar el acceso por correo en modo local por inicio de sesión real con Google.
+- [ ] **Multimoneda (ARS / USD):** incorporar tabla de cotización histórica para registrar gastos o ahorros en dólares.
+- [ ] **Paginación en consultas detalladas:** agregar paginación e índice `(usuario_id, fecha DESC, id DESC)` para listados de decenas de miles de registros.

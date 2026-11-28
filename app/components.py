@@ -5,6 +5,20 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
+PLANTILLAS_FIJOS = [
+    {"nombre": "Alquiler", "categoria": "Alquiler", "prescindible": False, "dia": 5},
+    {"nombre": "Expensas", "categoria": "Expensas y servicios", "prescindible": False, "dia": 7},
+    {"nombre": "Luz", "categoria": "Expensas y servicios", "prescindible": False, "dia": 10},
+    {"nombre": "Gas", "categoria": "Expensas y servicios", "prescindible": False, "dia": 12},
+    {"nombre": "Agua", "categoria": "Expensas y servicios", "prescindible": False, "dia": 12},
+    {"nombre": "Internet y celular", "categoria": "Internet y celular", "prescindible": False, "dia": 8},
+    {"nombre": "Gimnasio", "categoria": "Gimnasio", "prescindible": True, "dia": 5},
+    {"nombre": "Streaming y suscripciones", "categoria": "Streaming y suscripciones", "prescindible": True, "dia": 3},
+    {"nombre": "Cuota del colegio", "categoria": "Educación", "prescindible": False, "dia": 10},
+    {"nombre": "Otro gasto fijo...", "categoria": "", "prescindible": False, "dia": 10},
+]
+
+
 def fmt_ars(valor: float | None, decimales: int = 0) -> str:
     if valor is None or pd.isna(valor):
         return "-"
@@ -67,7 +81,7 @@ def inject_live_thousands_formatter() -> None:
 
             function bindInputs() {
                 const inputs = doc.querySelectorAll(
-                    'input[placeholder*="1.500.000"], input[placeholder*="15.000"], input[placeholder*="150.000"]'
+                    'input[placeholder*="1.500.000"], input[placeholder*="450.000"], input[placeholder*="15.000"], input[placeholder*="150.000"]'
                 );
                 inputs.forEach((el) => {
                     if (el.dataset.milesBound === "1") return;
@@ -195,7 +209,7 @@ def render_balance_hero(
     saldo_disponible: float | None,
     ingreso_mes: float,
     gastado_mes: float,
-    dias_restantes: int,
+    fijos_pendientes: float = 0.0,
     saldo_proyectado: float | None = None,
     ingreso_estimado: bool = False,
 ) -> None:
@@ -207,16 +221,20 @@ def render_balance_hero(
     elif saldo_disponible >= 0:
         titulo_monto = fmt_ars(saldo_disponible)
         sub = f"disponibles este mes · llevás gastados {fmt_ars(gastado_mes)} de {fmt_ars(ingreso_mes)}"
+        if fijos_pendientes > 0:
+            sub += f" · reservando {fmt_ars(fijos_pendientes)} en fijos pendientes"
         borde = "rgba(34,197,94,0.45)"
         color_monto = "#F8FAFC"
     else:
         titulo_monto = f"- {fmt_ars(abs(saldo_disponible))}"
         sub = f"gastaste {fmt_ars(gastado_mes)} frente a un ingreso de {fmt_ars(ingreso_mes)}"
+        if fijos_pendientes > 0:
+            sub += f" (más {fmt_ars(fijos_pendientes)} en fijos pendientes)"
         borde = "rgba(239,68,68,0.5)"
         color_monto = "#FCA5A5"
 
     linea_proy = ""
-    if saldo_proyectado is not None and ingreso_mes > 0:
+    if saldo_proyectado is not None and ingreso_mes > 0 and gastado_mes > 0:
         if saldo_proyectado >= 0:
             linea_proy = f"A este ritmo cerrarías el mes con <strong>{fmt_ars(saldo_proyectado)}</strong> a favor."
         else:
@@ -427,7 +445,7 @@ def render_streak_card(
     st.markdown(html, unsafe_allow_html=True)
 
 
-def _render_step_dots(paso: int, total: int = 4) -> None:
+def _render_step_dots(paso: int, total: int = 5) -> None:
     dots = "".join(
         f'<span style="display:inline-block;width:{22 if i == paso else 8}px;height:8px;'
         f'border-radius:999px;margin:0 3px;background:{"#3B82F6" if i <= paso else "rgba(148,163,184,0.3)"};"></span>'
@@ -439,7 +457,7 @@ def _render_step_dots(paso: int, total: int = 4) -> None:
 @st.dialog(" ", width="small")
 def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
     paso = st.session_state.get("ob_step", 1)
-    _render_step_dots(paso, 4)
+    _render_step_dots(paso, 5)
 
     if paso == 1:
         st.markdown("#### Iniciá sesión o creá tu cuenta")
@@ -472,7 +490,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
             st.session_state["ob_email"] = email_in.strip().lower() if "@" in email_in else ""
             st.session_state["ob_step"] = 2
             st.rerun()
-        st.caption("Modo local (OAuth 2.0 real previsto para v2).")
+        st.caption("Modo local (OAuth 2.0 real previsto para próximas versiones).")
 
         if not usuarios_df.empty:
             st.divider()
@@ -575,17 +593,82 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
         render_hormiga_valor_card(sueldo_val * (hormiga_pct / 100.0), hormiga_pct)
         st.caption("Cualquier compra prescindible repetida de este monto o menos se marcará como gasto hormiga.")
 
-        c_back, c_finish = st.columns(2)
+        c_back, c_next = st.columns(2)
         if c_back.button("←  Volver", use_container_width=True):
             st.session_state["ob_step"] = 3
             st.rerun()
-        if c_finish.button("Empezar  →", type="primary", use_container_width=True):
+        if c_next.button("Siguiente  →", type="primary", use_container_width=True):
+            st.session_state["ob_step"] = 5
+            st.rerun()
+
+    elif paso == 5:
+        st.markdown("#### Tus gastos fijos mensuales")
+        st.caption(
+            "Cargá tus compromisos fijos (alquiler, servicios, suscripciones, colegio). "
+            "Los próximos meses la app estima su valor automáticamente según lo que vayas pagando."
+        )
+
+        fijos_lista: list[dict] = st.session_state.setdefault("ob_fijos", [])
+
+        opciones = [p["nombre"] for p in PLANTILLAS_FIJOS]
+        sel_tipo = st.selectbox("Elegí un gasto fijo", opciones, key="ob_fijo_sel")
+        plantilla = next(p for p in PLANTILLAS_FIJOS if p["nombre"] == sel_tipo)
+
+        nombre_custom = sel_tipo
+        categoria_final = plantilla["categoria"]
+        if sel_tipo == "Otro gasto fijo...":
+            nombre_custom = st.text_input("Nombre del gasto fijo", placeholder="Ej. Obra social o cochera", key="ob_fijo_otro")
+            categoria_final = nombre_custom.strip()
+
+        c_m, c_d = st.columns([0.68, 0.32])
+        monto_fijo_txt = c_m.text_input("Monto aproximado (ARS)", placeholder="Ej. 450.000", key="ob_fijo_monto")
+        dia_fijo = c_d.number_input("Día aprox.", min_value=1, max_value=31, value=int(plantilla["dia"]), key="ob_fijo_dia")
+
+        if st.button("+ Agregar a mi lista", use_container_width=True):
+            monto_val = parse_monto_libre(monto_fijo_txt)
+            if not nombre_custom.strip():
+                st.error("Escribí el nombre del gasto fijo.")
+            elif monto_val is None:
+                st.error("Ingresá un monto válido mayor a 0.")
+            else:
+                fijos_lista = [f for f in fijos_lista if f["nombre"].lower() != nombre_custom.strip().lower()]
+                fijos_lista.append(
+                    {
+                        "nombre": nombre_custom.strip(),
+                        "categoria": categoria_final or nombre_custom.strip(),
+                        "prescindible": plantilla["prescindible"],
+                        "monto": monto_val,
+                        "dia_vencimiento": int(dia_fijo),
+                    }
+                )
+                st.session_state["ob_fijos"] = fijos_lista
+                st.rerun()
+
+        if fijos_lista:
+            total_f = sum(f["monto"] for f in fijos_lista)
+            st.markdown(f"**Cargados ({len(fijos_lista)}) · Total estimado: {fmt_ars(total_f)}/mes**")
+            for idx, item in enumerate(fijos_lista):
+                fi_l, fi_r = st.columns([0.85, 0.15], vertical_alignment="center")
+                fi_l.markdown(f"- **{item['nombre']}** — {fmt_ars(item['monto'])} *(día {item['dia_vencimiento']})*")
+                if fi_r.button("✕", key=f"del_ob_fijo_{idx}"):
+                    fijos_lista.pop(idx)
+                    st.session_state["ob_fijos"] = fijos_lista
+                    st.rerun()
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        c_back, c_finish = st.columns(2)
+        if c_back.button("←  Volver", use_container_width=True):
+            st.session_state["ob_step"] = 4
+            st.rerun()
+        label_fin = "Guardar y empezar  →" if fijos_lista else "Omitir por ahora  →"
+        if c_finish.button(label_fin, type="primary", use_container_width=True):
             nuevo_id = repo.create_usuario_con_onboarding(
                 nombre=st.session_state["ob_nombre"],
                 email=st.session_state.get("ob_email"),
-                sueldo_mensual=sueldo_val,
-                horas_semanales=float(st.session_state["ob_horas_val"]),
-                hormiga_pct_tope=hormiga_pct,
+                sueldo_mensual=float(st.session_state.get("ob_sueldo_val", 0.0)),
+                horas_semanales=float(st.session_state.get("ob_horas_val", 40.0)),
+                hormiga_pct_tope=float(st.session_state.get("ob_hormiga_pct", 2.0)),
+                fijos_iniciales=fijos_lista,
             )
             st.session_state["usuario_id"] = nuevo_id
             st.session_state["mostrar_onboarding"] = False
@@ -597,6 +680,7 @@ def render_onboarding_dialog(usuarios_df: pd.DataFrame, repo) -> None:
                 "ob_horas_txt",
                 "ob_sueldo_val",
                 "ob_horas_val",
+                "ob_fijos",
             ):
                 st.session_state.pop(k, None)
             st.rerun()
@@ -621,4 +705,33 @@ def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_a
         else:
             repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
             st.session_state["abrir_nuevo_gasto"] = False
+            st.rerun()
+
+
+@st.dialog("Confirmar gasto fijo", width="small")
+def render_pagar_fijo_dialog(usuario_id: int, fijo_row: dict, repo) -> None:
+    st.markdown(f"#### {fijo_row['nombre']}")
+    st.caption(f"Rubro: {fijo_row['categoria']} · Medio habitual: {fijo_row['medio_pago']}")
+
+    monto_txt = st.text_input(
+        "Monto final pagado (ARS)",
+        value=fmt_miles(float(fijo_row["monto_estimado_mes"])),
+        placeholder="Ej. 450.000",
+    )
+    fecha_pago = st.date_input("Fecha de pago", value=date.today())
+
+    if st.button("Confirmar pago", type="primary", use_container_width=True):
+        monto_val = parse_monto_libre(monto_txt)
+        if monto_val is None:
+            st.error("Ingresá un monto válido mayor a 0.")
+        else:
+            repo.insert_gasto(
+                usuario_id=usuario_id,
+                categoria_id=int(fijo_row["categoria_id"]),
+                medio_pago_id=int(fijo_row["medio_pago_id"]),
+                monto=monto_val,
+                fecha=fecha_pago,
+                descripcion=str(fijo_row["nombre"]),
+            )
+            st.session_state.pop("fijo_a_pagar", None)
             st.rerun()
