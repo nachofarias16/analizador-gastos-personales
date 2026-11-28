@@ -1,4 +1,4 @@
--- RF-07: Gasto nominal vs. gasto real ajustado por IPC (en pesos del último mes disponible).
+-- RF-07: Gasto nominal vs. gasto real ajustado por IPC (en pesos del último mes con índice publicado).
 
 WITH params AS (
     SELECT
@@ -18,6 +18,12 @@ ipc_con_variacion AS (
         FIRST_VALUE(mes) OVER (ORDER BY mes DESC) AS mes_base
     FROM ipc_mensual
 ),
+ipc_ultimo AS (
+    SELECT mes AS mes_base, indice AS indice_base
+    FROM ipc_mensual
+    ORDER BY mes DESC
+    LIMIT 1
+),
 gasto_mensual AS (
     SELECT
         DATE_TRUNC('month', g.fecha)::DATE AS mes,
@@ -28,28 +34,40 @@ gasto_mensual AS (
     WHERE g.usuario_id = p.usuario_id
       AND g.fecha BETWEEN p.fecha_desde AND p.fecha_hasta
     GROUP BY DATE_TRUNC('month', g.fecha)::DATE
+),
+serie_ajustada AS (
+    SELECT
+        gm.mes,
+        gm.cantidad_gastos,
+        gm.gasto_nominal,
+        COALESCE(i.indice, iu.indice_base) AS indice_mes,
+        COALESCE(i.indice_base, iu.indice_base) AS indice_base,
+        COALESCE(i.mes_base, iu.mes_base) AS mes_base,
+        i.variacion_ipc_pct,
+        ROUND(
+            gm.gasto_nominal * (COALESCE(i.indice_base, iu.indice_base) / COALESCE(i.indice, iu.indice_base)),
+            2
+        ) AS gasto_real
+    FROM gasto_mensual gm
+    CROSS JOIN ipc_ultimo iu
+    LEFT JOIN ipc_con_variacion i
+      ON i.mes = gm.mes
 )
 SELECT
-    gm.mes,
-    gm.cantidad_gastos,
-    gm.gasto_nominal,
-    ROUND(gm.gasto_nominal * (i.indice_base / i.indice), 2) AS gasto_real,
-    i.mes_base,
-    i.indice AS indice_mes,
-    i.variacion_ipc_pct,
+    mes,
+    cantidad_gastos,
+    gasto_nominal,
+    gasto_real,
+    mes_base,
+    indice_mes,
+    variacion_ipc_pct,
     ROUND(
-        ((gm.gasto_nominal / NULLIF(LAG(gm.gasto_nominal) OVER (ORDER BY gm.mes), 0)) - 1) * 100,
+        ((gasto_nominal / NULLIF(LAG(gasto_nominal) OVER (ORDER BY mes), 0)) - 1) * 100,
         2
     ) AS variacion_nominal_pct,
     ROUND(
-        (
-            (gm.gasto_nominal * (i.indice_base / i.indice))
-            / NULLIF(LAG(gm.gasto_nominal * (i.indice_base / i.indice)) OVER (ORDER BY gm.mes), 0)
-            - 1
-        ) * 100,
+        ((gasto_real / NULLIF(LAG(gasto_real) OVER (ORDER BY mes), 0)) - 1) * 100,
         2
     ) AS variacion_real_pct
-FROM gasto_mensual gm
-JOIN ipc_con_variacion i
-  ON i.mes = gm.mes
-ORDER BY gm.mes;
+FROM serie_ajustada
+ORDER BY mes;
