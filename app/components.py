@@ -918,7 +918,9 @@ def render_onboarding_dialog(usuarios_demo_df: pd.DataFrame, repo, google_dispon
 
         if google_disponible:
             if st.button("Continuar con Google", use_container_width=True):
-                st.login("google")
+                from app import auth as auth_mod
+
+                auth_mod.login_with_google()
             st.markdown(
                 "<div style='text-align:center;font-size:0.76rem;color:#8E95A0;margin:6px 0;'>o con tu correo</div>",
                 unsafe_allow_html=True,
@@ -1009,6 +1011,13 @@ def render_onboarding_dialog(usuarios_demo_df: pd.DataFrame, repo, google_dispon
         if c_back.button("←  Volver", use_container_width=True):
             st.session_state["ob_nombre"] = nombre_in
             st.session_state["ob_step"] = 1
+            if st.session_state.get("ob_provider") == "google":
+                from app import auth as auth_mod
+
+                st.session_state["ob_provider"] = "local"
+                if auth_mod.google_oidc_enabled():
+                    st.logout()
+                    return
             st.rerun()
         if c_next.button("Siguiente  →", type="primary", use_container_width=True):
             if not nombre_in.strip():

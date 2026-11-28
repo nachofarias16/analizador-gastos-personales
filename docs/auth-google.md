@@ -30,3 +30,9 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 ```
 
 Al guardar los Secrets, Streamlit reinicia la app y el botón **Continuar con Google** se habilita automáticamente sobre el formulario de acceso.
+
+## Verificación de dependencias y errores frecuentes
+
+- `requirements.txt` debe incluir `streamlit[auth]>=1.42,<2`, `Authlib>=1.3.2` y `httpx>=0.24.1` (las versiones recientes de Streamlit con Starlette usan `httpx` para resolver `server_metadata_url` en `/auth/login`).
+- `redirect_uri` y `cookie_secret` deben declararse bajo `[auth]` (no dentro de `[auth.google]`), y `redirect_uri` debe coincidir exactamente con el URI autorizado en Google Cloud (`https://platapp.streamlit.app/oauth2callback`, sin barra final extra).
+- Si cambiás los Secrets o el `requirements.txt` y sigue apareciendo un error 500, reiniciá la app desde **Manage app → ⋮ → Reboot app**.
