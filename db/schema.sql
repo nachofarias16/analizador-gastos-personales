@@ -4,6 +4,8 @@ CREATE TABLE usuarios (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     nombre VARCHAR(100) NOT NULL CHECK (CHAR_LENGTH(TRIM(nombre)) > 0),
     moneda_base CHAR(3) NOT NULL DEFAULT 'ARS' CHECK (moneda_base ~ '^[A-Z]{3}$'),
+    horas_semanales NUMERIC(5, 2) NOT NULL DEFAULT 40.00 CHECK (horas_semanales > 0 AND horas_semanales <= 168),
+    hormiga_pct_tope NUMERIC(4, 2) NOT NULL DEFAULT 2.00 CHECK (hormiga_pct_tope > 0 AND hormiga_pct_tope <= 20),
     fecha_alta TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
