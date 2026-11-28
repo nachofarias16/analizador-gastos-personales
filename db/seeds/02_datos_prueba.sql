@@ -4,7 +4,7 @@
 BEGIN;
 
 -- Limpieza controlada para permitir re-ejecución determinística del seed.
-TRUNCATE TABLE presupuestos, gastos, ingresos, medios_pago, categorias, usuarios
+TRUNCATE TABLE gastos_fijos_recurrentes, presupuestos, gastos, ingresos, medios_pago, categorias, usuarios
     RESTART IDENTITY CASCADE;
 
 INSERT INTO usuarios (nombre, email, moneda_base, horas_semanales, hormiga_pct_tope) VALUES
@@ -251,6 +251,17 @@ BEGIN
         (1, v_cat_salidas,  '2026-11-01', 220000.00),
         (1, v_cat_cafe,     '2026-11-01',  85000.00),
         (1, v_cat_transporte, '2026-11-01', 80000.00);
+
+    -- Compromisos fijos recurrentes declarados por usuario (v2).
+    INSERT INTO gastos_fijos_recurrentes (usuario_id, categoria_id, medio_pago_id, nombre, monto_estimado, dia_vencimiento) VALUES
+        (1, v_cat_alquiler,  v_mp_transf,  'Alquiler departamento',      510000.00,  5),
+        (1, v_cat_expensas,  v_mp_transf,  'Expensas, luz y gas',        125000.00,  7),
+        (1, v_cat_internet,  v_mp_debito,  'Internet y celular',          47000.00,  8),
+        (1, v_cat_streaming, v_mp_credito, 'Suscripciones streaming',     26500.00,  3),
+        (1, v_cat_gimnasio,  v_mp_debito,  'Cuota gimnasio',              40500.00,  4),
+        (2, v_cat_alquiler,  v_mp_transf,  'Alquiler departamento',      435000.00,  5),
+        (2, v_cat_expensas,  v_mp_transf,  'Expensas y servicios',        98000.00,  7),
+        (2, v_cat_internet,  v_mp_debito,  'Internet hogar',              39000.00, 10);
 END $$;
 
 COMMIT;
