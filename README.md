@@ -1,6 +1,8 @@
-# Analizador de gastos personales
+# Platapp — Analizador de gastos personales
 
-Sistema de finanzas personales en pesos argentinos (ARS) diseñado para contextos inflacionarios. Además de registrar ingresos, gastos y presupuestos, resuelve **nueve análisis en SQL** sobre PostgreSQL: ajuste de gasto real por IPC, costo de cada compra en horas de trabajo, detección de gasto hormiga, estacionalidad semanal y post-cobro, racha sin gastos prescindibles, proporción de fijos sobre ingresos, proyección de fin de mes, anomalías por categoría y alertas de presupuesto.
+> **Demo en vivo:** https://platapp.streamlit.app/ *(desplegada en Streamlit Community Cloud + Neon PostgreSQL 16)*
+
+Sistema de finanzas personales en pesos argentinos (ARS) diseñado para contextos inflacionarios. Además de registrar ingresos, gastos y presupuestos, resuelve **diez análisis en SQL** sobre PostgreSQL: ajuste de gasto real por IPC, costo de cada compra en horas de trabajo, detección de gasto hormiga, estacionalidad semanal y post-cobro, racha sin gastos prescindibles, proporción de fijos sobre ingresos, proyección de fin de mes con compromisos fijos automáticos, anomalías por categoría y alertas de presupuesto.
 
 El proyecto pone el foco en el **análisis de sistemas**, el **modelado relacional en 3FN**, la **optimización con índices** verificada sobre 50.000 registros y decisiones de **experiencia de usuario** pensadas para personas no técnicas.
 
