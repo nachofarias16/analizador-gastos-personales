@@ -6,7 +6,85 @@ from app.db import execute_write, fetch_df, get_connection, run_query_file
 
 
 def get_usuarios() -> pd.DataFrame:
-    return fetch_df("SELECT id, nombre, moneda_base FROM usuarios ORDER BY id")
+    return fetch_df(
+        "SELECT id, nombre, email, moneda_base, horas_semanales, hormiga_pct_tope FROM usuarios ORDER BY id"
+    )
+
+
+def get_usuario_por_email(email: str) -> dict | None:
+    df = fetch_df(
+        "SELECT id, nombre, email, horas_semanales, hormiga_pct_tope FROM usuarios WHERE LOWER(email) = LOWER(%s)",
+        (email.strip(),),
+    )
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
+
+
+def create_usuario_con_onboarding(
+    nombre: str,
+    email: str | None,
+    sueldo_mensual: float,
+    horas_semanales: float,
+    hormiga_pct_tope: float,
+) -> int:
+    horas_mensuales = round(horas_semanales * 4.33, 2)
+    email_limpio = email.strip().lower() if email and email.strip() else None
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO usuarios (nombre, email, moneda_base, horas_semanales, hormiga_pct_tope)
+                VALUES (%s, %s, 'ARS', %s, %s)
+                RETURNING id
+                """,
+                (nombre.strip(), email_limpio, horas_semanales, hormiga_pct_tope),
+            )
+            nuevo_id = int(cur.fetchone()[0])
+            if sueldo_mensual > 0:
+                cur.execute(
+                    """
+                    INSERT INTO ingresos (usuario_id, monto, fecha, horas_trabajadas, descripcion)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        nuevo_id,
+                        sueldo_mensual,
+                        date.today().replace(day=1),
+                        min(horas_mensuales, 744.0),
+                        "Ingreso mensual inicial",
+                    ),
+                )
+        conn.commit()
+    return nuevo_id
+
+
+def update_preferencias_usuario(usuario_id: int, horas_semanales: float, hormiga_pct_tope: float) -> None:
+    execute_write(
+        """
+        UPDATE usuarios
+        SET horas_semanales = %s, hormiga_pct_tope = %s
+        WHERE id = %s
+        """,
+        (horas_semanales, hormiga_pct_tope, usuario_id),
+    )
+
+
+def get_ultimo_ingreso_mensual(usuario_id: int) -> float:
+    df = fetch_df(
+        """
+        SELECT SUM(monto) AS ingreso_mes
+        FROM ingresos
+        WHERE usuario_id = %s
+        GROUP BY DATE_TRUNC('month', fecha)::DATE
+        ORDER BY DATE_TRUNC('month', fecha)::DATE DESC
+        LIMIT 1
+        """,
+        (usuario_id,),
+    )
+    if df.empty or pd.isna(df.loc[0, "ingreso_mes"]):
+        return 0.0
+    return float(df.loc[0, "ingreso_mes"])
 
 
 def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
