@@ -47,23 +47,53 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
         return False
 
 
-def google_oidc_enabled() -> bool:
+def get_google_login_provider() -> str | None:
     if not _secrets_file_exists():
-        return False
+        return None
     try:
         import streamlit as st
 
         if not hasattr(st, "login"):
-            return False
+            return None
         auth_cfg = st.secrets.get("auth")
-        if not auth_cfg:
-            return False
-        google_cfg = auth_cfg.get("google") if hasattr(auth_cfg, "get") else None
-        if google_cfg:
-            return bool(google_cfg.get("client_id") and google_cfg.get("client_secret"))
-        return bool(auth_cfg.get("client_id") and auth_cfg.get("client_secret"))
+        if not auth_cfg or not hasattr(auth_cfg, "get"):
+            return None
+        if not (auth_cfg.get("redirect_uri") and auth_cfg.get("cookie_secret")):
+            return None
+
+        google_cfg = auth_cfg.get("google")
+        if google_cfg and hasattr(google_cfg, "get"):
+            if (
+                google_cfg.get("client_id")
+                and google_cfg.get("client_secret")
+                and google_cfg.get("server_metadata_url")
+            ):
+                return "google"
+            return None
+
+        if (
+            auth_cfg.get("client_id")
+            and auth_cfg.get("client_secret")
+            and auth_cfg.get("server_metadata_url")
+        ):
+            return ""
+        return None
     except Exception:
-        return False
+        return None
+
+
+def google_oidc_enabled() -> bool:
+    return get_google_login_provider() is not None
+
+
+def login_with_google() -> None:
+    import streamlit as st
+
+    provider = get_google_login_provider()
+    if provider == "google":
+        st.login("google")
+    elif provider == "":
+        st.login()
 
 
 def get_google_user_info() -> dict | None:

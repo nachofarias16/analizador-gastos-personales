@@ -170,7 +170,8 @@ def main() -> None:
                     st.session_state["ob_step"] = 1
                     if usuario_provider == "google" and auth.google_oidc_enabled():
                         st.logout()
-                    st.rerun()
+                    else:
+                        st.rerun()
 
     st.markdown(
         '<hr style="margin: 8px 0 20px 0; border: none; border-top: 1px solid #22262C;">',
