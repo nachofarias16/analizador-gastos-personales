@@ -113,28 +113,6 @@ def get_fijos_recurrentes_mes(usuario_id: int, mes_analisis: date | None = None)
     )
 
 
-@st.cache_data(ttl=120, show_spinner=False)
-def get_todos_fijos_recurrentes(usuario_id: int) -> pd.DataFrame:
-    return fetch_df(
-        """
-        SELECT
-            gfr.id,
-            gfr.nombre,
-            c.nombre AS categoria,
-            mp.nombre AS medio_pago,
-            gfr.monto_estimado,
-            gfr.dia_vencimiento,
-            gfr.activo
-        FROM gastos_fijos_recurrentes gfr
-        JOIN categorias c ON c.id = gfr.categoria_id
-        JOIN medios_pago mp ON mp.id = gfr.medio_pago_id
-        WHERE gfr.usuario_id = %s
-        ORDER BY gfr.activo DESC, gfr.dia_vencimiento ASC, gfr.nombre ASC
-        """,
-        (usuario_id,),
-    )
-
-
 def insert_fijo_recurrente(
     usuario_id: int,
     categoria_id: int,
@@ -163,6 +141,86 @@ def toggle_fijo_recurrente(recurrente_id: int, activo: bool) -> None:
     execute_write(
         "UPDATE gastos_fijos_recurrentes SET activo = %s WHERE id = %s",
         (activo, recurrente_id),
+    )
+
+
+def update_fijo_recurrente(
+    recurrente_id: int,
+    nombre: str,
+    categoria_id: int,
+    medio_pago_id: int,
+    monto_estimado: float,
+    dia_vencimiento: int,
+) -> None:
+    execute_write(
+        """
+        UPDATE gastos_fijos_recurrentes
+        SET nombre = %s,
+            categoria_id = %s,
+            medio_pago_id = %s,
+            monto_estimado = %s,
+            dia_vencimiento = %s
+        WHERE id = %s
+        """,
+        (nombre.strip(), categoria_id, medio_pago_id, monto_estimado, dia_vencimiento, recurrente_id),
+    )
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_todos_fijos_recurrentes(usuario_id: int) -> pd.DataFrame:
+    return fetch_df(
+        """
+        SELECT
+            gfr.id,
+            gfr.nombre,
+            gfr.categoria_id,
+            c.nombre AS categoria,
+            gfr.medio_pago_id,
+            mp.nombre AS medio_pago,
+            gfr.monto_estimado,
+            gfr.dia_vencimiento,
+            gfr.activo
+        FROM gastos_fijos_recurrentes gfr
+        JOIN categorias c ON c.id = gfr.categoria_id
+        JOIN medios_pago mp ON mp.id = gfr.medio_pago_id
+        WHERE gfr.usuario_id = %s
+        ORDER BY gfr.activo DESC, gfr.dia_vencimiento ASC, gfr.nombre ASC
+        """,
+        (usuario_id,),
+    )
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_historial_movimientos(usuario_id: int, limite: int = 100) -> pd.DataFrame:
+    return fetch_df(
+        """
+        SELECT * FROM (
+            SELECT
+                g.fecha,
+                'gasto' AS tipo_mov,
+                c.nombre AS rubro,
+                mp.nombre AS medio,
+                COALESCE(g.descripcion, '') AS detalle,
+                g.monto
+            FROM gastos g
+            JOIN categorias c ON c.id = g.categoria_id
+            JOIN medios_pago mp ON mp.id = g.medio_pago_id
+            WHERE g.usuario_id = %s
+            UNION ALL
+            SELECT
+                i.fecha,
+                'ingreso' AS tipo_mov,
+                'Ingreso' AS rubro,
+                ROUND(i.horas_trabajadas, 0)::TEXT || ' h trabajadas' AS medio,
+                COALESCE(i.descripcion, 'Ingreso') AS detalle,
+                i.monto
+            FROM ingresos i
+            WHERE i.usuario_id = %s
+        ) movs
+        ORDER BY fecha DESC
+        LIMIT %s
+        """,
+        (usuario_id, usuario_id, limite),
     )
 
 

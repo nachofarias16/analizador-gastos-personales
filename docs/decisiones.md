@@ -113,5 +113,18 @@ Este documento registra las decisiones técnicas relevantes del proyecto, las al
   3. Definir rangos de versiones modernos en `requirements.txt` para instalar *wheels* precompilados en Streamlit Cloud sin compilar dependencias desde fuente.
 - **Consecuencias:** La navegación entre pantallas, pasos del onboarding y pestañas se vuelve prácticamente instantánea en la nube, manteniendo consistencia inmediata tras cada escritura.
 
+---
+
+## ADR-010: Sincronización automática del IPC oficial (INDEC) y rediseño UX fintech
+
+- **Estado:** Aceptada
+- **Contexto:** Exigir al usuario que cargue manualmente el índice de inflación cada mes agrega fricción innecesaria. Al mismo tiempo, las pruebas de uso revelaron cuatro oportunidades concretas de usabilidad: eliminar el menú hamburguesa lateral, aplicar la regla de acción primaria única en el inicio, permitir edición directa en 1 clic de gastos fijos recurrentes y reemplazar botones `?` aislados por subtítulos dinámicos basados en los datos del usuario.
+- **Decisión:**
+  1. Integrar la API oficial y gratuita de Series de Tiempo de Argentina (`apis.datos.gob.ar`, serie INDEC `148.3_INIVELNAL_DICI_M_26`) en `app/ipc_sync.py`, sincronizando los últimos 18 meses automáticamente al iniciar (TTL 24 h) con respaldo de carga manual offline.
+  2. Ajustar `queries/01_gasto_real_vs_nominal.sql` con `LEFT JOIN` y fallback al último índice publicado para cubrir el mes en curso previo a la publicación oficial del INDEC.
+  3. Reemplazar la barra lateral por una barra superior segmentada (`Inicio | Estadísticas | Movimientos`), dejar un único CTA primario (`+ Nuevo gasto`) en el encabezado, ubicar `+ Agregar fijo` y la edición directa (`✏️`) dentro de la tarjeta de gastos fijos, sumar una guía rápida in-app de 3 pasos al crear cuenta nueva y mostrar conclusiones dinámicas en cada gráfico.
+- **Consecuencias:** El ajuste inflacionario se mantiene actualizado con cifras oficiales reales sin intervención manual, y la experiencia diaria reduce los pasos para editar compromisos fijos de 5 acciones a 1 clic.
+
+
 
 

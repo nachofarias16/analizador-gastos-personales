@@ -12,6 +12,7 @@ import streamlit as st
 from app import charts
 from app import components as ui
 from app import db
+from app import ipc_sync
 from app import repository as repo
 
 
@@ -43,11 +44,17 @@ def _bootstrap_db() -> bool:
     return db.ensure_database_initialized()
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def _auto_sync_ipc() -> tuple[int, str]:
+    return ipc_sync.sync_ipc_desde_indec(timeout=6)
+
+
 def main() -> None:
     ui.inject_live_thousands_formatter()
 
     try:
         _bootstrap_db()
+        _auto_sync_ipc()
         usuarios_df = repo.get_usuarios()
     except Exception as exc:
         st.error(f"No se pudo conectar a PostgreSQL: {exc}")
@@ -90,7 +97,7 @@ def main() -> None:
     hormiga_guardada = float(usuario_row["hormiga_pct_tope"])
     horas_sem_guardadas = float(usuario_row["horas_semanales"])
 
-    # Barra superior fija: marca Platapp + navegación segmentada + selector de perfil.
+    # Barra superior fija: marca Platapp + navegación segmentada + menú de perfil.
     nav_brand, nav_tabs, nav_user = st.columns([0.24, 0.50, 0.26], vertical_alignment="center")
     with nav_brand:
         st.markdown(
@@ -128,6 +135,10 @@ def main() -> None:
             if nuevo_uid != usuario_id:
                 st.session_state["usuario_id"] = nuevo_uid
                 st.rerun()
+            if st.button("Ver guía rápida", use_container_width=True):
+                st.session_state["modo_vista"] = "Inicio"
+                st.session_state["tour_step"] = 1
+                st.rerun()
             if st.button("Crear perfil / iniciar sesión", use_container_width=True):
                 st.session_state["ob_step"] = 1
                 st.session_state["mostrar_onboarding"] = True
@@ -145,38 +156,50 @@ def main() -> None:
     cats_activas = repo.get_categorias(solo_activas=True)
     mps_activos = repo.get_medios_pago(solo_activos=True)
 
+    # Modales de acción rápida (gasto, ingreso, CSV, nuevo/editar/pagar gasto fijo).
     if st.session_state.get("abrir_nuevo_gasto"):
         st.session_state["abrir_nuevo_gasto"] = False
         ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
 
+    if st.session_state.get("abrir_nuevo_ingreso"):
+        st.session_state["abrir_nuevo_ingreso"] = False
+        ui.render_nuevo_ingreso_dialog(usuario_id, horas_sem_guardadas, repo)
+
+    if st.session_state.get("abrir_importar_csv"):
+        st.session_state["abrir_importar_csv"] = False
+        ui.render_importar_csv_dialog(usuario_id, usuario_nombre, repo)
+
     if st.session_state.get("abrir_nuevo_fijo"):
         st.session_state["abrir_nuevo_fijo"] = False
         ui.render_nuevo_fijo_dialog(usuario_id, cats_activas, mps_activos, repo)
+
+    if st.session_state.get("fijo_a_editar"):
+        fijo_ed = st.session_state.pop("fijo_a_editar")
+        ui.render_editar_fijo_dialog(fijo_ed, cats_activas, mps_activos, repo)
 
     if st.session_state.get("fijo_a_pagar"):
         fijo_sel = st.session_state.pop("fijo_a_pagar")
         ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
 
     if modo == "Inicio":
+        ui.render_inapp_tutorial()
+
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, min_f, max_f)
         horas_df = repo.get_costo_horas_trabajo(usuario_id, min_f, max_f)
         presup_df = repo.get_alertas_presupuesto(usuario_id, mes_actual)
         fijos_rec_df = repo.get_fijos_recurrentes_mes(usuario_id, mes_actual)
 
-        head_izq, head_der = st.columns([0.60, 0.40], vertical_alignment="center")
+        # Un único CTA primario en el encabezado (regla fintech One Primary Action).
+        head_izq, head_der = st.columns([0.74, 0.26], vertical_alignment="center")
         with head_izq:
             st.markdown(
                 f'<h2 style="margin:0;font-weight:700;color:#F8FAFC;">Hola, {usuario_nombre}</h2>',
                 unsafe_allow_html=True,
             )
         with head_der:
-            b_gasto, b_fijo = st.columns(2)
-            if b_gasto.button("+ Registrar gasto", type="primary", use_container_width=True):
+            if st.button("+ Nuevo gasto", type="primary", use_container_width=True):
                 st.session_state["abrir_nuevo_gasto"] = True
-                st.rerun()
-            if b_fijo.button("+ Gasto fijo", use_container_width=True):
-                st.session_state["abrir_nuevo_fijo"] = True
                 st.rerun()
 
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
@@ -203,31 +226,49 @@ def main() -> None:
                 gastado_mes=0.0,
             )
 
-        if not fijos_rec_df.empty:
-            pendientes = fijos_rec_df[~fijos_rec_df["pagado"]]
-            if not pendientes.empty:
-                with st.container(border=True):
-                    st.markdown("##### Gastos fijos pendientes este mes")
+        # Tarjeta contextual de gastos fijos: aquí vive "+ Agregar fijo" y edición inline en 1 clic.
+        with st.container(border=True):
+            fh_l, fh_r = st.columns([0.76, 0.24], vertical_alignment="center")
+            fh_l.markdown("##### Gastos fijos del mes")
+            if fh_r.button("+ Agregar fijo", key="inicio_add_fijo", use_container_width=True):
+                st.session_state["abrir_nuevo_fijo"] = True
+                st.rerun()
+
+            if not fijos_rec_df.empty:
+                pendientes = fijos_rec_df[~fijos_rec_df["pagado"]]
+                pagados_cnt = int(fijos_rec_df["pagado"].sum())
+                if not pendientes.empty:
                     for _, frow in pendientes.iterrows():
                         origen_txt = (
-                            "Estimado por historial"
+                            "Estimado por historial e IPC"
                             if frow["origen_estimacion"] == "HISTORIAL_REAL"
                             else "Estimado inicial"
                         )
-                        fc1, fc2, fc3 = st.columns([0.55, 0.25, 0.20], vertical_alignment="center")
+                        fc1, fc2, fc3, fc4 = st.columns([0.48, 0.22, 0.12, 0.18], vertical_alignment="center")
                         fc1.markdown(
                             f"**{frow['nombre']}** · día {int(frow['dia_vencimiento'])}  \n"
-                            f"<span style='font-size:0.8rem;color:#94A3B8;'>{origen_txt}</span>",
+                            f"<span style='font-size:0.78rem;color:#94A3B8;'>{origen_txt}</span>",
                             unsafe_allow_html=True,
                         )
                         fc2.markdown(f"**{ui.fmt_ars(frow['monto_estimado_mes'])}**")
-                        if fc3.button(
-                            "Marcar pagado",
-                            key=f"pagar_fijo_{int(frow['recurrente_id'])}",
-                            use_container_width=True,
-                        ):
+                        if fc3.button("✏️", key=f"ed_ini_fijo_{int(frow['recurrente_id'])}", help="Editar monto o día", use_container_width=True):
+                            st.session_state["fijo_a_editar"] = {
+                                "id": int(frow["recurrente_id"]),
+                                "nombre": frow["nombre"],
+                                "categoria": frow["categoria"],
+                                "medio_pago": frow["medio_pago"],
+                                "monto_estimado": float(frow["monto_declarado"]),
+                                "dia_vencimiento": int(frow["dia_vencimiento"]),
+                                "activo": True,
+                            }
+                            st.rerun()
+                        if fc4.button("Pagué", key=f"pagar_fijo_{int(frow['recurrente_id'])}", use_container_width=True):
                             st.session_state["fijo_a_pagar"] = frow.to_dict()
                             st.rerun()
+                else:
+                    st.caption(f"Tenés los {pagados_cnt} gastos fijos del mes ya pagados. Podés editar sus montos en *Movimientos → Gastos fijos*.")
+            else:
+                st.caption("Agregá alquiler, luz, gas, internet o gimnasio para descontarlos automáticamente de tu disponible.")
 
         if not rachas_df.empty:
             r = rachas_df.iloc[0]
@@ -248,9 +289,7 @@ def main() -> None:
                 ui.render_recent_expenses_list(horas_df.head(6))
             else:
                 with st.container(border=True):
-                    st.write(
-                        "Todavía no registraste gastos. Tocá **+ Registrar gasto** arriba o subí un CSV en *Movimientos*."
-                    )
+                    st.write("Todavía no registraste gastos. Tocá **+ Nuevo gasto** arriba o importá un CSV en *Movimientos*.")
 
         with col_lim:
             st.subheader("Límites del mes")
@@ -270,7 +309,7 @@ def main() -> None:
                         st.progress(min(pct / 100.0, 1.0))
             else:
                 with st.container(border=True):
-                    st.write("Sin límites definidos todavía. Podés crearlos en *Movimientos*.")
+                    st.write("Sin límites definidos todavía. Podés crearlos en *Movimientos → Ajustes*.")
 
     elif modo == "Estadísticas":
         st_izq, st_der = st.columns([0.75, 0.25], vertical_alignment="center")
@@ -305,28 +344,34 @@ def main() -> None:
             c_izq, c_der = st.columns(2)
             with c_izq:
                 with st.container(border=True):
-                    ui.render_section_header(
-                        "¿Gastaste más o solo subieron los precios?",
-                        "Gasto real vs. gasto en pesos del momento",
-                        "La línea violeta trae todos tus meses a precios del último mes usando el IPC: "
-                        "si sube, realmente consumiste más; si baja, solo subieron los precios.",
-                    )
                     if not real_df.empty:
+                        ult = real_df.iloc[-1]
+                        if pd.notna(ult["variacion_real_pct"]):
+                            dir_txt = "más" if ult["variacion_real_pct"] > 0 else "menos"
+                            insight_ipc = (
+                                f"Ajustado por IPC oficial del INDEC, el último mes consumiste "
+                                f"{abs(ult['variacion_real_pct']):.1f}% {dir_txt} que el mes anterior."
+                            )
+                        else:
+                            insight_ipc = "Compara lo que pagaste cada mes llevado a precios de hoy con IPC del INDEC."
+                        ui.render_chart_header("¿Gastaste más o solo subieron los precios?", insight_ipc)
                         st.plotly_chart(
                             charts.chart_real_vs_nominal(real_df),
                             use_container_width=True,
                             config=charts.PLOTLY_CONFIG,
                         )
                     else:
-                        st.info("Sin gastos con datos de inflación en este período.")
+                        ui.render_chart_header("¿Gastaste más o solo subieron los precios?", "Ajuste automático con IPC oficial del INDEC.")
+                        st.info("Sin gastos en este período.")
 
             with c_der:
                 with st.container(border=True):
-                    ui.render_section_header(
-                        "¿Cuánto se va en fijos y cuánto queda libre?",
-                        "Gastos fijos vs. variables",
-                        "Los gastos fijos ya están comprometidos al arrancar el mes; compararlos contra la línea verde (tu ingreso) muestra tu margen real.",
-                    )
+                    if not fijos_df.empty and pd.notna(fijos_df.iloc[-1]["pct_fijos_ingreso"]):
+                        pct_f = float(fijos_df.iloc[-1]["pct_fijos_ingreso"])
+                        insight_fv = f"El último mes el {pct_f:.0f}% de tu ingreso ya estaba comprometido en gastos fijos."
+                    else:
+                        insight_fv = "Tus compromisos fijos frente a tus gastos variables y tu ingreso mensual."
+                    ui.render_chart_header("¿Cuánto se va en fijos y cuánto queda libre?", insight_fv)
                     if not fijos_df.empty:
                         st.plotly_chart(
                             charts.chart_fijos_vs_variables(fijos_df),
@@ -369,7 +414,7 @@ def main() -> None:
                     mes_reciente_h = float(hormiga_df[hormiga_df["mes"] == ultimo_mes_h]["acumulado_mensual"].sum())
                     st.caption(
                         f"Último mes: **{ui.fmt_ars(mes_reciente_h)}** en gastos hormiga "
-                        f"(proyectado a 1 año: **{ui.fmt_ars(mes_reciente_h * 12)}**)."
+                        f"(al año sumarían **{ui.fmt_ars(mes_reciente_h * 12)}**)."
                     )
                     st.plotly_chart(
                         charts.chart_gasto_hormiga(hormiga_df),
@@ -383,33 +428,40 @@ def main() -> None:
             c1, c2 = st.columns(2)
             with c1:
                 with st.container(border=True):
-                    ui.render_section_header(
-                        "¿Qué días de la semana gastás más?",
-                        "Patrón semanal",
-                        "Promedio de gasto variable por día de la semana (resalta tus días pico).",
-                    )
                     dow_df = est_df[est_df["dimension"] == "dia_semana"] if not est_df.empty else pd.DataFrame()
                     if not dow_df.empty:
+                        pico = dow_df.loc[dow_df["gasto_promedio_diario"].idxmax()]
+                        insight_dow = f"Tu día de mayor gasto variable es el {pico['etiqueta']} ({ui.fmt_ars(pico['gasto_promedio_diario'])}/día)."
+                        ui.render_chart_header("¿Qué días de la semana gastás más?", insight_dow)
                         st.plotly_chart(
                             charts.chart_dia_semana(dow_df),
                             use_container_width=True,
                             config=charts.PLOTLY_CONFIG,
                         )
+                    else:
+                        ui.render_chart_header("¿Qué días de la semana gastás más?", "Promedio de gasto variable por día.")
+                        st.info("Sin datos suficientes todavía.")
 
             with c2:
                 with st.container(border=True):
-                    ui.render_section_header(
-                        "¿Cuándo gastás más en el mes?",
-                        "Efecto día de cobro",
-                        "Compara el gasto diario de la semana posterior al cobro contra la última semana del mes.",
-                    )
                     mom_df = est_df[est_df["dimension"] == "momento_mes"] if not est_df.empty else pd.DataFrame()
                     if not mom_df.empty:
+                        post = mom_df[mom_df["orden"] == 1]["gasto_promedio_diario"]
+                        ult_s = mom_df[mom_df["orden"] == 3]["gasto_promedio_diario"]
+                        if not post.empty and not ult_s.empty and float(ult_s.iloc[0]) > 0:
+                            ratio = float(post.iloc[0]) / float(ult_s.iloc[0])
+                            insight_mom = f"En la semana posterior al cobro gastás {ratio:.1f}x por día frente a la última semana."
+                        else:
+                            insight_mom = "Compara tu ritmo de gasto apenas cobrás frente al cierre del mes."
+                        ui.render_chart_header("¿Cuándo gastás más en el mes?", insight_mom)
                         st.plotly_chart(
                             charts.chart_momento_mes(mom_df),
                             use_container_width=True,
                             config=charts.PLOTLY_CONFIG,
                         )
+                    else:
+                        ui.render_chart_header("¿Cuándo gastás más en el mes?", "Semana posterior al cobro vs. cierre del mes.")
+                        st.info("Sin datos suficientes todavía.")
 
         with tab_horas:
             horas_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
@@ -420,19 +472,17 @@ def main() -> None:
                 anom_df = anom_df[anom_df["categoria"].isin(cats_seleccionadas)]
 
             with st.container(border=True):
-                ui.render_section_header(
-                    "¿Cuántas horas de tu trabajo costó cada rubro?",
-                    "El precio en tiempo trabajado",
-                    "Dividimos tu ingreso mensual por las horas trabajadas para expresar cada compra en horas reales.",
-                )
                 if not horas_df.empty:
+                    tot_h = float(horas_df["horas_trabajo"].dropna().sum())
+                    insight_h = f"En este período destinaste {ui.fmt_horas(tot_h)} ({tot_h / 8.0:.1f} jornadas de 8 h) a tus gastos."
+                    ui.render_chart_header("¿Cuántas horas de tu trabajo costó cada rubro?", insight_h)
                     if horas_df["es_estimado"].any():
                         mes_ref = pd.to_datetime(
                             horas_df[horas_df["es_estimado"]]["mes_ingreso_referencia"].iloc[0]
                         ).strftime("%m/%Y")
                         vh_ref = float(horas_df[horas_df["es_estimado"]]["valor_hora_aplicado"].iloc[0])
                         st.info(
-                            f"Todavía no cargaste tu ingreso del último mes; usamos como referencia tu hora de {mes_ref} ({ui.fmt_ars(vh_ref)}/h)."
+                            f"Todavía no cargaste tu ingreso del último mes; usamos tu valor hora de {mes_ref} ({ui.fmt_ars(vh_ref)}/h)."
                         )
 
                     por_cat = horas_df.groupby("categoria", as_index=False)["horas_trabajo"].sum()
@@ -442,13 +492,13 @@ def main() -> None:
                         config=charts.PLOTLY_CONFIG,
                     )
                 else:
+                    ui.render_chart_header("¿Cuántas horas de tu trabajo costó cada rubro?", "Cada compra traducida a tu tiempo trabajado.")
                     st.info("No hay gastos para mostrar con los filtros elegidos.")
 
             with st.container(border=True):
-                ui.render_section_header(
+                ui.render_chart_header(
                     "Compras fuera de lo común",
-                    "Detección de gastos atípicos",
-                    "Destaca compras muy por encima de tu promedio habitual dentro del mismo rubro.",
+                    "Gastos que superan ampliamente tu promedio habitual dentro del mismo rubro.",
                 )
                 if not anom_df.empty:
                     for _, row in anom_df.iterrows():
@@ -462,185 +512,180 @@ def main() -> None:
                     st.success("No aparecieron compras fuera de lo común.")
 
     else:
-        st.markdown(
-            '<h2 style="margin:0 0 12px 0;font-weight:700;color:#F8FAFC;">Movimientos y configuración</h2>',
-            unsafe_allow_html=True,
-        )
-        sub_gasto, sub_fijos, sub_ingreso, sub_csv, sub_catalogos = st.tabs(
-            ["Nuevo gasto", "Gastos fijos", "Nuevo ingreso", "Importar CSV", "Rubros, IPC y límites"]
-        )
-
-        with sub_gasto:
-            with st.form("form_nuevo_gasto", clear_on_submit=True):
-                g_c1, g_c2 = st.columns(2)
-                g_fecha = g_c1.date_input("Fecha", value=date.today())
-                g_monto_txt = g_c2.text_input("Monto (ARS)", placeholder="Ej. 15.000")
-                g_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
-                g_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
-                g_cat = g_c1.selectbox("Rubro", list(g_cat_map.keys()))
-                g_mp = g_c2.selectbox("Medio de pago", list(g_mp_map.keys()))
-                g_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Supermercado de la semana")
-                if st.form_submit_button("Guardar gasto", type="primary"):
-                    g_monto = ui.parse_monto_libre(g_monto_txt)
-                    if g_monto is None:
-                        st.error("Ingresá un monto válido mayor a 0.")
-                    else:
-                        repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
-                        st.success("Gasto guardado.")
-                        st.rerun()
-
-        with sub_fijos:
-            st.caption(
-                "Definí tus compromisos fijos mensuales. Platapp los descuenta automáticamente de tu disponible "
-                "y estima su monto a partir de meses anteriores ajustados por IPC."
+        # Pestaña Movimientos replanteada: Historial | Gastos fijos | Ajustes.
+        mv_l, mv_r = st.columns([0.45, 0.55], vertical_alignment="center")
+        with mv_l:
+            st.markdown(
+                '<h2 style="margin:0;font-weight:700;color:#F8FAFC;">Movimientos</h2>',
+                unsafe_allow_html=True,
             )
-            f_cats_fijas = cats_activas[cats_activas["tipo"] == "fijo"]
-            if f_cats_fijas.empty:
-                f_cats_fijas = cats_activas
+        with mv_r:
+            a1, a2, a3 = st.columns(3)
+            if a1.button("+ Nuevo gasto", type="primary", use_container_width=True):
+                st.session_state["abrir_nuevo_gasto"] = True
+                st.rerun()
+            if a2.button("+ Ingreso", use_container_width=True):
+                st.session_state["abrir_nuevo_ingreso"] = True
+                st.rerun()
+            if a3.button("↑ Importar CSV", use_container_width=True):
+                st.session_state["abrir_importar_csv"] = True
+                st.rerun()
 
-            with st.form("form_nuevo_fijo_rec", clear_on_submit=True):
-                fr1, fr2 = st.columns(2)
-                fr_nombre = fr1.text_input("Nombre del compromiso", placeholder="Ej. Alquiler o Cuota colegio")
-                fr_monto_txt = fr2.text_input("Monto estimado inicial (ARS)", placeholder="Ej. 450.000")
-                fr_cat_map = {r["nombre"]: int(r["id"]) for _, r in f_cats_fijas.iterrows()}
-                fr_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
-                fr_cat = fr1.selectbox("Rubro fijo", list(fr_cat_map.keys()))
-                fr_mp = fr2.selectbox("Medio de pago habitual", list(fr_mp_map.keys()))
-                fr_dia = st.number_input("Día aproximado de vencimiento", min_value=1, max_value=31, value=10)
-                if st.form_submit_button("Guardar gasto fijo", type="primary"):
-                    fr_monto = ui.parse_monto_libre(fr_monto_txt)
-                    if not fr_nombre.strip():
-                        st.error("Ingresá un nombre para el compromiso.")
-                    elif fr_monto is None:
-                        st.error("Ingresá un monto válido mayor a 0.")
-                    else:
-                        repo.insert_fijo_recurrente(
-                            usuario_id,
-                            fr_cat_map[fr_cat],
-                            fr_mp_map[fr_mp],
-                            fr_nombre,
-                            fr_monto,
-                            int(fr_dia),
-                        )
-                        st.success("Gasto fijo guardado.")
-                        st.rerun()
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+        tab_hist, tab_fijos, tab_ajustes = st.tabs(["Historial", "Gastos fijos", "Ajustes"])
+
+        with tab_hist:
+            hist_df = repo.get_historial_movimientos(usuario_id, limite=150)
+            f1, f2 = st.columns([0.68, 0.32])
+            busq = f1.text_input("Buscar por rubro o detalle", placeholder="Ej. Supermercado, Alquiler, Sueldo", label_visibility="collapsed")
+            tipo_fil = f2.segmented_control(
+                "Tipo",
+                options=["Todos", "Gastos", "Ingresos"],
+                default="Todos",
+                label_visibility="collapsed",
+            )
+            if not hist_df.empty:
+                df_show = hist_df.copy()
+                if tipo_fil == "Gastos":
+                    df_show = df_show[df_show["tipo_mov"] == "gasto"]
+                elif tipo_fil == "Ingresos":
+                    df_show = df_show[df_show["tipo_mov"] == "ingreso"]
+                if busq.strip():
+                    q = busq.strip().lower()
+                    mask = (
+                        df_show["rubro"].str.lower().str.contains(q, na=False)
+                        | df_show["detalle"].str.lower().str.contains(q, na=False)
+                    )
+                    df_show = df_show[mask]
+                if not df_show.empty:
+                    ui.render_movimientos_feed(df_show.head(40))
+                else:
+                    st.info("No hay movimientos que coincidan con ese filtro.")
+            else:
+                st.info("Todavía no tenés movimientos registrados. Usá los botones de arriba para cargar el primero.")
+
+        with tab_fijos:
+            ff_l, ff_r = st.columns([0.74, 0.26], vertical_alignment="center")
+            ff_l.caption("Tocá el lápiz `✏️` en cualquier gasto fijo para actualizar su monto, día de vencimiento o pausarlo.")
+            if ff_r.button("+ Agregar fijo", type="primary", key="mov_add_fijo", use_container_width=True):
+                st.session_state["abrir_nuevo_fijo"] = True
+                st.rerun()
 
             todos_fijos = repo.get_todos_fijos_recurrentes(usuario_id)
             if not todos_fijos.empty:
-                st.markdown("#### Tus compromisos configurados")
-                for _, row in todos_fijos.iterrows():
-                    r1, r2, r3 = st.columns([0.58, 0.22, 0.20], vertical_alignment="center")
-                    estado_lbl = "Activo" if row["activo"] else "Pausado"
-                    r1.write(f"**{row['nombre']}** ({row['categoria']}) · día {int(row['dia_vencimiento'])} · *{estado_lbl}*")
-                    r2.write(ui.fmt_ars(row["monto_estimado"]))
-                    btn_lbl = "Pausar" if row["activo"] else "Reactivar"
-                    if r3.button(btn_lbl, key=f"toggle_fijo_{int(row['id'])}", use_container_width=True):
-                        repo.toggle_fijo_recurrente(int(row["id"]), not bool(row["activo"]))
-                        st.rerun()
+                activos = todos_fijos[todos_fijos["activo"]]
+                pausados = todos_fijos[~todos_fijos["activo"]]
+
+                if not activos.empty:
+                    total_act = float(activos["monto_estimado"].sum())
+                    st.markdown(f"#### Activos ({len(activos)}) · Total estimado: {ui.fmt_ars(total_act)}/mes")
+                    with st.container(border=True):
+                        for _, row in activos.iterrows():
+                            r1, r2, r3 = st.columns([0.58, 0.24, 0.18], vertical_alignment="center")
+                            r1.markdown(
+                                f"**{row['nombre']}**  \n"
+                                f"<span style='font-size:0.8rem;color:#94A3B8;'>{row['categoria']} · {row['medio_pago']} · día {int(row['dia_vencimiento'])}</span>",
+                                unsafe_allow_html=True,
+                            )
+                            r2.markdown(f"**{ui.fmt_ars(row['monto_estimado'])}**")
+                            if r3.button("✏️ Editar", key=f"ed_fijo_{int(row['id'])}", use_container_width=True):
+                                st.session_state["fijo_a_editar"] = row.to_dict()
+                                st.rerun()
+
+                if not pausados.empty:
+                    st.markdown(f"#### Pausados ({len(pausados)})")
+                    with st.container(border=True):
+                        for _, row in pausados.iterrows():
+                            r1, r2, r3 = st.columns([0.58, 0.24, 0.18], vertical_alignment="center")
+                            r1.markdown(
+                                f"<span style='color:#94A3B8;'>{row['nombre']} ({row['categoria']})</span>",
+                                unsafe_allow_html=True,
+                            )
+                            r2.caption(ui.fmt_ars(row["monto_estimado"]))
+                            if r3.button("Reactivar", key=f"react_fijo_{int(row['id'])}", use_container_width=True):
+                                repo.toggle_fijo_recurrente(int(row["id"]), True)
+                                st.rerun()
             else:
-                st.info("Todavía no cargaste gastos fijos recurrentes.")
+                st.info("Todavía no configuraste gastos fijos. Tocá **+ Agregar fijo** para cargar alquiler, servicios o suscripciones.")
 
-        with sub_ingreso:
-            with st.form("form_nuevo_ingreso", clear_on_submit=True):
-                i_c1, i_c2, i_c3 = st.columns(3)
-                i_fecha = i_c1.date_input("Fecha de cobro", value=date.today())
-                i_monto_txt = i_c2.text_input("Monto neto (ARS)", placeholder="Ej. 1.500.000")
-                i_horas_txt = i_c3.text_input(
-                    "Horas trabajadas en el mes",
-                    placeholder=f"Ej. {round(horas_sem_guardadas * 4.33):.0f}",
-                )
-                i_desc = st.text_input("Detalle (opcional)", placeholder="Ej. Sueldo mensual")
-                if st.form_submit_button("Guardar ingreso", type="primary"):
-                    i_monto = ui.parse_monto_libre(i_monto_txt)
-                    i_horas = ui.parse_monto_libre(i_horas_txt)
-                    if i_monto is None:
-                        st.error("Ingresá un monto válido mayor a 0.")
-                    elif i_horas is None or i_horas > 744:
-                        st.error("Ingresá una cantidad de horas válida (entre 1 y 744).")
-                    else:
-                        repo.insert_ingreso(usuario_id, i_monto, i_fecha, i_horas, i_desc)
-                        st.success("Ingreso guardado.")
-                        st.rerun()
+        with tab_ajustes:
+            aj_col1, aj_col2 = st.columns(2)
 
-        with sub_csv:
-            st.write("Subí un archivo CSV con las columnas: `fecha, categoria, medio_pago, monto, descripcion` (opcional).")
-            archivo = st.file_uploader("Elegir archivo CSV", type=["csv"])
-            if archivo is not None:
-                df_preview = pd.read_csv(archivo)
-                st.dataframe(df_preview.head(10), use_container_width=True, hide_index=True)
-                if st.button("Importar gastos", type="primary"):
-                    insertados, errores = repo.importar_gastos_csv(usuario_id, df_preview)
-                    if insertados > 0:
-                        st.success(f"Se importaron {insertados} gastos para {usuario_nombre}.")
-                    if errores:
-                        st.warning(f"{len(errores)} filas rechazadas:\n" + "\n".join(f"- {e}" for e in errores))
-                    if insertados > 0 and not errores:
-                        st.rerun()
-
-        with sub_catalogos:
-            cat_col, ipc_col, pre_col = st.columns(3)
-            with cat_col:
-                st.markdown("#### Rubros")
-                with st.form("form_nueva_cat", clear_on_submit=True):
-                    c_nom = st.text_input("Nombre del rubro", placeholder="Ej. Mascotas")
-                    c_tipo = st.selectbox("Tipo", ["variable", "fijo"])
-                    c_presc = st.checkbox("Es prescindible (cuenta para la racha)", value=True)
-                    if st.form_submit_button("Crear rubro"):
-                        try:
-                            repo.create_categoria(c_nom, c_tipo, c_presc)
-                            st.success("Rubro creado.")
+            with aj_col1:
+                with st.container(border=True):
+                    st.markdown("#### Inflación oficial (INDEC)")
+                    st.caption("Se sincroniza automáticamente desde `datos.gob.ar` (IPC Nivel General Nacional).")
+                    if st.button("Actualizar IPC ahora desde INDEC", use_container_width=True):
+                        _auto_sync_ipc.clear()
+                        n_sync, msg_sync = ipc_sync.sync_ipc_desde_indec()
+                        if n_sync > 0:
+                            st.success(msg_sync)
                             st.rerun()
-                        except Exception as exc:
-                            st.error(f"No se pudo crear: {exc}")
-
-                todas_df = repo.get_categorias(solo_activas=False)
-                cat_toggle_map = {
-                    f"{r['nombre']} ({'Activo' if r['activa'] else 'Inactivo'})": (int(r["id"]), bool(r["activa"]))
-                    for _, r in todas_df.iterrows()
-                }
-                cat_sel = st.selectbox("Activar o desactivar rubro", list(cat_toggle_map.keys()))
-                if st.button("Cambiar estado"):
-                    cid, activa_actual = cat_toggle_map[cat_sel]
-                    repo.toggle_categoria(cid, not activa_actual)
-                    st.rerun()
-
-            with ipc_col:
-                st.markdown("#### Inflación mensual (IPC)")
-                with st.form("form_ipc", clear_on_submit=True):
-                    ipc_mes = st.date_input("Mes", value=date.today().replace(day=1))
-                    ipc_ind_txt = st.text_input("Índice nivel general", placeholder="Ej. 9500.0000")
-                    ipc_fuente = st.text_input("Fuente", value="INDEC")
-                    if st.form_submit_button("Guardar IPC"):
-                        ipc_ind = ui.parse_monto_libre(ipc_ind_txt)
-                        if ipc_ind is None:
-                            st.error("Ingresá un valor de índice válido.")
                         else:
-                            repo.upsert_ipc(ipc_mes, ipc_ind, ipc_fuente)
-                            st.success("IPC actualizado.")
-                            st.rerun()
-                st.dataframe(
-                    repo.get_ipc_mensual().rename(
-                        columns={"mes": "Mes", "indice": "Índice", "variacion_mensual_pct": "Variación %", "fuente": "Fuente"}
-                    ),
-                    use_container_width=True,
-                    hide_index=True,
-                )
+                            st.error(msg_sync)
 
-            with pre_col:
-                st.markdown("#### Límites mensuales")
-                with st.form("form_presup", clear_on_submit=True):
-                    pr_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
-                    pr_cat = st.selectbox("Rubro", list(pr_cat_map.keys()))
-                    pr_mes = st.date_input("Mes", value=mes_actual)
-                    pr_tope_txt = st.text_input("Tope mensual (ARS)", placeholder="Ej. 150.000")
-                    if st.form_submit_button("Guardar límite"):
-                        pr_tope = ui.parse_monto_libre(pr_tope_txt)
-                        if pr_tope is None:
-                            st.error("Ingresá un monto tope válido.")
-                        else:
-                            repo.upsert_presupuesto(usuario_id, pr_cat_map[pr_cat], pr_mes, pr_tope)
-                            st.success("Límite guardado.")
-                            st.rerun()
+                    st.dataframe(
+                        repo.get_ipc_mensual().head(8).rename(
+                            columns={"mes": "Mes", "indice": "Índice", "variacion_mensual_pct": "Var. %", "fuente": "Fuente"}
+                        ),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                    with st.expander("Carga manual (respaldo offline)"):
+                        with st.form("form_ipc_manual", clear_on_submit=True):
+                            ipc_mes = st.date_input("Mes", value=date.today().replace(day=1))
+                            ipc_ind_txt = st.text_input("Índice nivel general", placeholder="Ej. 12785.9321")
+                            if st.form_submit_button("Guardar valor manual"):
+                                ipc_ind = ui.parse_monto_libre(ipc_ind_txt)
+                                if ipc_ind is None:
+                                    st.error("Ingresá un valor numérico válido.")
+                                else:
+                                    repo.upsert_ipc(ipc_mes, ipc_ind, "Manual")
+                                    st.success("IPC actualizado.")
+                                    st.rerun()
+
+            with aj_col2:
+                with st.container(border=True):
+                    st.markdown("#### Límites mensuales por rubro")
+                    with st.form("form_presup", clear_on_submit=True):
+                        pr_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
+                        pr_cat = st.selectbox("Rubro", list(pr_cat_map.keys()))
+                        pr_mes = st.date_input("Mes", value=mes_actual)
+                        pr_tope_txt = st.text_input("Tope mensual (ARS)", placeholder="Ej. 150.000")
+                        if st.form_submit_button("Guardar límite", type="primary"):
+                            pr_tope = ui.parse_monto_libre(pr_tope_txt)
+                            if pr_tope is None:
+                                st.error("Ingresá un monto tope válido.")
+                            else:
+                                repo.upsert_presupuesto(usuario_id, pr_cat_map[pr_cat], pr_mes, pr_tope)
+                                st.success("Límite guardado.")
+                                st.rerun()
+
+                with st.container(border=True):
+                    st.markdown("#### Rubros")
+                    with st.form("form_nueva_cat", clear_on_submit=True):
+                        c_nom = st.text_input("Nuevo rubro", placeholder="Ej. Mascotas")
+                        c_tipo = st.selectbox("Tipo", ["variable", "fijo"])
+                        c_presc = st.checkbox("Cuenta como prescindible (para la racha)", value=True)
+                        if st.form_submit_button("Crear rubro"):
+                            try:
+                                repo.create_categoria(c_nom, c_tipo, c_presc)
+                                st.success("Rubro creado.")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(f"No se pudo crear: {exc}")
+
+                    todas_df = repo.get_categorias(solo_activas=False)
+                    cat_toggle_map = {
+                        f"{r['nombre']} ({'Activo' if r['activa'] else 'Inactivo'})": (int(r["id"]), bool(r["activa"]))
+                        for _, r in todas_df.iterrows()
+                    }
+                    cat_sel = st.selectbox("Activar o desactivar rubro", list(cat_toggle_map.keys()))
+                    if st.button("Cambiar estado del rubro"):
+                        cid, activa_actual = cat_toggle_map[cat_sel]
+                        repo.toggle_categoria(cid, not activa_actual)
+                        st.rerun()
 
 
 if __name__ == "__main__":
