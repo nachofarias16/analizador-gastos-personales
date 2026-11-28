@@ -249,6 +249,36 @@ def render_balance_hero(
     )
 
 
+def render_recent_expenses_list(df: pd.DataFrame) -> None:
+    items_html = []
+    for _, row in df.iterrows():
+        rubro = str(row["categoria"])
+        detalle = str(row["descripcion"]) if pd.notna(row["descripcion"]) and str(row["descripcion"]).strip() else "Sin detalle"
+        fecha_str = pd.to_datetime(row["fecha"]).strftime("%d/%m")
+        monto_str = fmt_ars(row["monto"])
+        horas_str = fmt_horas(row["horas_trabajo"])
+        items_html.append(
+            f'<div style="display:flex;justify-content:space-between;align-items:center;'
+            f'padding:11px 14px;border-bottom:1px solid rgba(148,163,184,0.12);">'
+            f'<div>'
+            f'<div style="font-size:0.95rem;font-weight:600;color:#F8FAFC;">{rubro}</div>'
+            f'<div style="font-size:0.8rem;color:#94A3B8;">{detalle} · {fecha_str}</div>'
+            f'</div>'
+            f'<div style="text-align:right;">'
+            f'<div style="font-size:0.95rem;font-weight:700;color:#F8FAFC;">{monto_str}</div>'
+            f'<div style="font-size:0.78rem;color:#93C5FD;">{horas_str}</div>'
+            f'</div>'
+            f'</div>'
+        )
+    st.markdown(
+        '<div style="background:rgba(30,41,59,0.55);border:1px solid rgba(148,163,184,0.18);'
+        'border-radius:14px;overflow:hidden;">'
+        + "".join(items_html)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def _streak_tier(dias: int) -> dict:
     if dias <= 0:
         return {

@@ -204,16 +204,7 @@ def main() -> None:
         with col_movs:
             st.subheader("Últimos gastos")
             if not horas_df.empty:
-                ultimos = horas_df.head(6).copy()
-                ultimos["Monto"] = ultimos["monto"].apply(ui.fmt_ars)
-                ultimos["En tu tiempo"] = ultimos["horas_trabajo"].apply(ui.fmt_horas)
-                st.dataframe(
-                    ultimos[["fecha", "categoria", "descripcion", "Monto", "En tu tiempo"]].rename(
-                        columns={"fecha": "Fecha", "categoria": "Rubro", "descripcion": "Detalle"}
-                    ),
-                    use_container_width=True,
-                    hide_index=True,
-                )
+                ui.render_recent_expenses_list(horas_df.head(6))
             else:
                 with st.container(border=True):
                     st.write("Todavía no registraste gastos. Tocá **+ Registrar gasto** arriba para cargar el primero o importá un CSV desde *Cargar y configurar*.")
