@@ -147,11 +147,16 @@ def main() -> None:
         st.session_state["abrir_nuevo_gasto"] = False
         ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
 
+    if st.session_state.get("fijo_a_pagar"):
+        fijo_sel = st.session_state.pop("fijo_a_pagar")
+        ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
+
     if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, fecha_desde, fecha_hasta)
         horas_df = repo.get_costo_horas_trabajo(usuario_id, fecha_desde, fecha_hasta)
         presup_df = repo.get_alertas_presupuesto(usuario_id, mes_actual)
+        fijos_rec_df = repo.get_fijos_recurrentes_mes(usuario_id, mes_actual)
 
         head_izq, head_der = st.columns([0.65, 0.35], vertical_alignment="center")
         with head_izq:
@@ -168,15 +173,15 @@ def main() -> None:
         if not proy_df.empty:
             p = proy_df.iloc[0]
             gastado_mes = float(p["fijos_pagados"]) + float(p["variable_acumulado"])
+            fijos_pend = float(p["fijos_pendientes_estimados"])
             ing_mes = float(p["ingreso_referencia"]) if pd.notna(p["ingreso_referencia"]) else 0.0
-            saldo_disp = ing_mes - gastado_mes if ing_mes > 0 else None
-            dias_rest = max(int(p["dias_del_mes"]) - int(p["dias_transcurridos"]), 0)
+            saldo_disp = ing_mes - gastado_mes - fijos_pend if ing_mes > 0 else None
             saldo_proy = float(p["saldo_proyectado"]) if pd.notna(p["saldo_proyectado"]) else None
             ui.render_balance_hero(
                 saldo_disponible=saldo_disp,
                 ingreso_mes=ing_mes,
                 gastado_mes=gastado_mes,
-                dias_restantes=dias_rest,
+                fijos_pendientes=fijos_pend,
                 saldo_proyectado=saldo_proy,
                 ingreso_estimado=bool(p["ingreso_es_estimado"]),
             )
@@ -185,8 +190,29 @@ def main() -> None:
                 saldo_disponible=ingreso_ref if ingreso_ref > 0 else None,
                 ingreso_mes=ingreso_ref,
                 gastado_mes=0.0,
-                dias_restantes=30,
             )
+
+        if not fijos_rec_df.empty:
+            pendientes = fijos_rec_df[~fijos_rec_df["pagado"]]
+            if not pendientes.empty:
+                st.subheader("Gastos fijos pendientes este mes")
+                for _, frow in pendientes.iterrows():
+                    origen_txt = (
+                        "Estimado por historial"
+                        if frow["origen_estimacion"] == "HISTORIAL_REAL"
+                        else "Estimado inicial"
+                    )
+                    fc1, fc2, fc3 = st.columns([0.55, 0.25, 0.20], vertical_alignment="center")
+                    fc1.markdown(
+                        f"**{frow['nombre']}** · día {int(frow['dia_vencimiento'])}  \n"
+                        f"<span style='font-size:0.8rem;color:#94A3B8;'>{origen_txt}</span>",
+                        unsafe_allow_html=True,
+                    )
+                    fc2.markdown(f"**{ui.fmt_ars(frow['monto_estimado_mes'])}**")
+                    if fc3.button("Marcar pagado", key=f"pagar_fijo_{int(frow['recurrente_id'])}", use_container_width=True):
+                        st.session_state["fijo_a_pagar"] = frow.to_dict()
+                        st.rerun()
+                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
         if not rachas_df.empty:
             r = rachas_df.iloc[0]
@@ -456,9 +482,60 @@ def main() -> None:
 
     else:
         st.title("Cargar y configurar")
-        sub_gasto, sub_ingreso, sub_csv, sub_catalogos = st.tabs(
-            ["Nuevo gasto", "Nuevo ingreso", "Importar CSV", "Rubros, inflación (IPC) y límites"]
+        sub_gasto, sub_fijos, sub_ingreso, sub_csv, sub_catalogos = st.tabs(
+            ["Nuevo gasto", "Gastos fijos recurrentes", "Nuevo ingreso", "Importar CSV", "Rubros, inflación (IPC) y límites"]
         )
+
+        with sub_fijos:
+            st.caption(
+                "Definí tus compromisos fijos mensuales. La app los descuenta automáticamente de tu disponible "
+                "y estima su monto a partir de meses anteriores ajustados por IPC."
+            )
+            f_cats_fijas = cats_activas[cats_activas["tipo"] == "fijo"]
+            if f_cats_fijas.empty:
+                f_cats_fijas = cats_activas
+
+            with st.form("form_nuevo_fijo_rec", clear_on_submit=True):
+                fr1, fr2 = st.columns(2)
+                fr_nombre = fr1.text_input("Nombre del compromiso", placeholder="Ej. Alquiler o Cuota colegio")
+                fr_monto_txt = fr2.text_input("Monto estimado inicial (ARS)", placeholder="Ej. 450.000")
+                fr_cat_map = {r["nombre"]: int(r["id"]) for _, r in f_cats_fijas.iterrows()}
+                fr_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
+                fr_cat = fr1.selectbox("Rubro fijo", list(fr_cat_map.keys()))
+                fr_mp = fr2.selectbox("Medio de pago habitual", list(fr_mp_map.keys()))
+                fr_dia = st.number_input("Día aproximado de vencimiento", min_value=1, max_value=31, value=10)
+                if st.form_submit_button("Guardar gasto fijo recurrente", type="primary"):
+                    fr_monto = ui.parse_monto_libre(fr_monto_txt)
+                    if not fr_nombre.strip():
+                        st.error("Ingresá un nombre para el compromiso.")
+                    elif fr_monto is None:
+                        st.error("Ingresá un monto válido mayor a 0.")
+                    else:
+                        repo.insert_fijo_recurrente(
+                            usuario_id,
+                            fr_cat_map[fr_cat],
+                            fr_mp_map[fr_mp],
+                            fr_nombre,
+                            fr_monto,
+                            int(fr_dia),
+                        )
+                        st.success("Gasto fijo recurrente guardado.")
+                        st.rerun()
+
+            todos_fijos = repo.get_todos_fijos_recurrentes(usuario_id)
+            if not todos_fijos.empty:
+                st.markdown("#### Tus compromisos configurados")
+                for _, row in todos_fijos.iterrows():
+                    r1, r2, r3 = st.columns([0.58, 0.22, 0.20], vertical_alignment="center")
+                    estado_lbl = "Activo" if row["activo"] else "Pausado"
+                    r1.write(f"**{row['nombre']}** ({row['categoria']}) · día {int(row['dia_vencimiento'])} · *{estado_lbl}*")
+                    r2.write(ui.fmt_ars(row["monto_estimado"]))
+                    btn_lbl = "Pausar" if row["activo"] else "Reactivar"
+                    if r3.button(btn_lbl, key=f"toggle_fijo_{int(row['id'])}", use_container_width=True):
+                        repo.toggle_fijo_recurrente(int(row["id"]), not bool(row["activo"]))
+                        st.rerun()
+            else:
+                st.info("Todavía no cargaste gastos fijos recurrentes.")
 
         with sub_gasto:
             with st.form("form_nuevo_gasto", clear_on_submit=True):

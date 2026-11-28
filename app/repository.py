@@ -27,6 +27,7 @@ def create_usuario_con_onboarding(
     sueldo_mensual: float,
     horas_semanales: float,
     hormiga_pct_tope: float,
+    fijos_iniciales: list[dict] | None = None,
 ) -> int:
     horas_mensuales = round(horas_semanales * 4.33, 2)
     email_limpio = email.strip().lower() if email and email.strip() else None
@@ -55,8 +56,109 @@ def create_usuario_con_onboarding(
                         "Ingreso mensual inicial",
                     ),
                 )
+
+            if fijos_iniciales:
+                cur.execute("SELECT id FROM medios_pago WHERE activo = TRUE ORDER BY id LIMIT 1")
+                mp_default_row = cur.fetchone()
+                mp_default_id = int(mp_default_row[0]) if mp_default_row else 1
+
+                for item in fijos_iniciales:
+                    cat_nombre = str(item["categoria"]).strip()
+                    cur.execute("SELECT id FROM categorias WHERE LOWER(nombre) = LOWER(%s)", (cat_nombre,))
+                    cat_row = cur.fetchone()
+                    if cat_row:
+                        cat_id = int(cat_row[0])
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO categorias (nombre, tipo, prescindible, activa)
+                            VALUES (%s, 'fijo', %s, TRUE)
+                            RETURNING id
+                            """,
+                            (cat_nombre, bool(item.get("prescindible", False))),
+                        )
+                        cat_id = int(cur.fetchone()[0])
+
+                    cur.execute(
+                        """
+                        INSERT INTO gastos_fijos_recurrentes
+                            (usuario_id, categoria_id, medio_pago_id, nombre, monto_estimado, dia_vencimiento)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (usuario_id, nombre) DO UPDATE SET
+                            monto_estimado = EXCLUDED.monto_estimado,
+                            dia_vencimiento = EXCLUDED.dia_vencimiento,
+                            activo = TRUE
+                        """,
+                        (
+                            nuevo_id,
+                            cat_id,
+                            int(item.get("medio_pago_id") or mp_default_id),
+                            str(item["nombre"]).strip(),
+                            float(item["monto"]),
+                            int(item.get("dia_vencimiento", 10)),
+                        ),
+                    )
         conn.commit()
     return nuevo_id
+
+
+def get_fijos_recurrentes_mes(usuario_id: int, mes_analisis: date | None = None) -> pd.DataFrame:
+    return run_query_file(
+        "10_fijos_recurrentes_estimados.sql",
+        {"usuario_id": usuario_id, "mes_analisis": mes_analisis},
+    )
+
+
+def get_todos_fijos_recurrentes(usuario_id: int) -> pd.DataFrame:
+    return fetch_df(
+        """
+        SELECT
+            gfr.id,
+            gfr.nombre,
+            c.nombre AS categoria,
+            mp.nombre AS medio_pago,
+            gfr.monto_estimado,
+            gfr.dia_vencimiento,
+            gfr.activo
+        FROM gastos_fijos_recurrentes gfr
+        JOIN categorias c ON c.id = gfr.categoria_id
+        JOIN medios_pago mp ON mp.id = gfr.medio_pago_id
+        WHERE gfr.usuario_id = %s
+        ORDER BY gfr.activo DESC, gfr.dia_vencimiento ASC, gfr.nombre ASC
+        """,
+        (usuario_id,),
+    )
+
+
+def insert_fijo_recurrente(
+    usuario_id: int,
+    categoria_id: int,
+    medio_pago_id: int,
+    nombre: str,
+    monto_estimado: float,
+    dia_vencimiento: int = 10,
+) -> None:
+    execute_write(
+        """
+        INSERT INTO gastos_fijos_recurrentes
+            (usuario_id, categoria_id, medio_pago_id, nombre, monto_estimado, dia_vencimiento)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        ON CONFLICT (usuario_id, nombre) DO UPDATE SET
+            categoria_id = EXCLUDED.categoria_id,
+            medio_pago_id = EXCLUDED.medio_pago_id,
+            monto_estimado = EXCLUDED.monto_estimado,
+            dia_vencimiento = EXCLUDED.dia_vencimiento,
+            activo = TRUE
+        """,
+        (usuario_id, categoria_id, medio_pago_id, nombre.strip(), monto_estimado, dia_vencimiento),
+    )
+
+
+def toggle_fijo_recurrente(recurrente_id: int, activo: bool) -> None:
+    execute_write(
+        "UPDATE gastos_fijos_recurrentes SET activo = %s WHERE id = %s",
+        (activo, recurrente_id),
+    )
 
 
 def update_preferencias_usuario(usuario_id: int, horas_semanales: float, hormiga_pct_tope: float) -> None:
