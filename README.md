@@ -1,0 +1,22 @@
+# Analizador de gastos personales
+
+Sistema de análisis de finanzas personales pensado para contextos inflacionarios (pesos argentinos). Además del registro de ingresos y gastos, calcula métricas orientadas a la toma de decisiones: gasto real ajustado por IPC, costo de cada compra en horas de trabajo, detección de gasto hormiga, rachas sin gastos prescindibles, proyección de fin de mes y anomalías por categoría.
+
+El foco del proyecto está puesto en el **modelado relacional (3FN)**, la **integridad a nivel de base de datos** y el **SQL analítico** (CTEs, funciones de ventana y optimización con índices) sobre PostgreSQL.
+
+## Estado del proyecto
+
+En desarrollo. Plan de implementación por etapas:
+
+- [ ] Análisis de requerimientos, casos de uso y decisiones de diseño
+- [ ] Modelo de datos en PostgreSQL (esquema, restricciones e índices) y entorno Docker
+- [ ] Serie de IPC mensual y datos de prueba reproducibles
+- [ ] Consultas analíticas SQL (8 métricas principales)
+- [ ] Dashboard interactivo e importación CSV en Streamlit
+- [ ] Pruebas de rendimiento (50.000 registros) y documentación final
+
+## Stack
+
+- **Base de datos:** PostgreSQL (Docker Compose)
+- **Aplicación y visualización:** Python + Streamlit
+- **Control de versiones:** Git (ramas por funcionalidad y Conventional Commits)

@@ -1,0 +1,20 @@
+# Variables de entorno
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Datos locales y backups (evita subir archivos personales)
+*.csv
+!data/ejemplo_*.csv
+*.dump
+*.sql.bak
+
+# Editores y sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
