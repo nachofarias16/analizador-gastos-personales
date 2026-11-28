@@ -1,11 +1,24 @@
 from datetime import date
+from pathlib import Path
+import sys
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
 from app import components as ui
+from app import db
 from app import repository as repo
+
+
+@st.cache_resource
+def _bootstrap_db() -> bool:
+    return db.ensure_database_initialized()
 
 
 st.set_page_config(
@@ -43,6 +56,7 @@ def main() -> None:
     ui.inject_live_thousands_formatter()
 
     try:
+        _bootstrap_db()
         usuarios_df = repo.get_usuarios()
     except Exception as exc:
         st.error(f"No se pudo conectar a PostgreSQL: {exc}")
