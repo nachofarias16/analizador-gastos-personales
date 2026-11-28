@@ -21,6 +21,9 @@ erDiagram
         int id PK
         varchar nombre
         varchar email UK
+        varchar password_hash
+        varchar auth_provider
+        boolean es_demo
         char moneda_base
         numeric horas_semanales
         numeric hormiga_pct_tope

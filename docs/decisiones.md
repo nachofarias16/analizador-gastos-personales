@@ -125,6 +125,20 @@ Este documento registra las decisiones técnicas relevantes del proyecto, las al
   3. Reemplazar la barra lateral por una barra superior segmentada (`Inicio | Estadísticas | Movimientos`), dejar un único CTA primario (`+ Nuevo gasto`) en el encabezado, ubicar `+ Agregar fijo` y la edición directa (`✏️`) dentro de la tarjeta de gastos fijos, sumar una guía rápida in-app de 3 pasos al crear cuenta nueva y mostrar conclusiones dinámicas en cada gráfico.
 - **Consecuencias:** El ajuste inflacionario se mantiene actualizado con cifras oficiales reales sin intervención manual, y la experiencia diaria reduce los pasos para editar compromisos fijos de 5 acciones a 1 clic.
 
+---
+
+## ADR-011: Autenticación privada (`scrypt` + Google OIDC) y aislamiento de cuentas demo
+
+- **Estado:** Aceptada
+- **Contexto:** Para permitir que familiares y usuarios reales utilicen Platapp en producción (`platapp.streamlit.app`) con sus datos personales sin que un visitante del portfolio pueda verlos, era indispensable separar estrictamente las cuentas privadas del modo demostración.
+- **Decisión:**
+  1. Agregar `password_hash`, `auth_provider` (`'local' | 'google' | 'demo'`) y `es_demo` a `usuarios` mediante la migración idempotente `db/migrations/002_auth_privada.sql`, aplicada automáticamente al iniciar por `ensure_database_initialized()`.
+  2. Hashear contraseñas con `hashlib.scrypt` (`N=16384, r=8, p=1`, salt aleatorio de 16 bytes por usuario) y compararlas con `hmac.compare_digest` (librería estándar de Python, sin dependencias nativas frágiles en despliegues cloud).
+  3. Habilitar inicio de sesión con Google vía `st.login("google")` (OIDC nativo de Streamlit) cuando existan credenciales `[auth]` en Secrets.
+  4. Aislar estrictamente las sesiones: el modo demo únicamente consulta `WHERE es_demo = TRUE`; los usuarios autenticados solo acceden a su propio `usuario_id` y no visualizan selector de otros perfiles.
+- **Consecuencias:** La misma instancia en la nube funciona simultáneamente como portfolio interactivo (vía modo demo) y como aplicación personal privada para usuarios reales.
+
+
 
 
 
