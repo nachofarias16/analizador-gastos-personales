@@ -3,24 +3,78 @@ from decimal import Decimal, InvalidOperation
 import pandas as pd
 import streamlit as st
 
+from app import auth
 from app.db import clear_read_cache, execute_write, fetch_df, get_connection, run_query_file
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def get_usuarios() -> pd.DataFrame:
+def get_usuarios_demo() -> pd.DataFrame:
     return fetch_df(
-        "SELECT id, nombre, email, moneda_base, horas_semanales, hormiga_pct_tope FROM usuarios ORDER BY id"
+        """
+        SELECT id, nombre, email, auth_provider, es_demo, moneda_base, horas_semanales, hormiga_pct_tope
+        FROM usuarios
+        WHERE es_demo = TRUE
+        ORDER BY id
+        """
     )
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def get_usuario_por_id(usuario_id: int) -> dict | None:
+    df = fetch_df(
+        """
+        SELECT id, nombre, email, auth_provider, es_demo, moneda_base, horas_semanales, hormiga_pct_tope
+        FROM usuarios
+        WHERE id = %s
+        """,
+        (usuario_id,),
+    )
+    if df.empty:
+        return None
+    return df.iloc[0].to_dict()
 
 
 def get_usuario_por_email(email: str) -> dict | None:
     df = fetch_df(
-        "SELECT id, nombre, email, horas_semanales, hormiga_pct_tope FROM usuarios WHERE LOWER(email) = LOWER(%s)",
+        """
+        SELECT id, nombre, email, auth_provider, es_demo, horas_semanales, hormiga_pct_tope
+        FROM usuarios
+        WHERE LOWER(email) = LOWER(%s)
+        """,
         (email.strip(),),
     )
     if df.empty:
         return None
     return df.iloc[0].to_dict()
+
+
+def authenticate_usuario(email: str, password: str) -> dict | None:
+    df = fetch_df(
+        """
+        SELECT id, nombre, email, password_hash, auth_provider, es_demo, horas_semanales, hormiga_pct_tope
+        FROM usuarios
+        WHERE LOWER(email) = LOWER(%s) AND es_demo = FALSE
+        """,
+        (email.strip(),),
+    )
+    if df.empty:
+        return None
+    row = df.iloc[0].to_dict()
+    if not auth.verify_password(password, row.get("password_hash")):
+        return None
+    row.pop("password_hash", None)
+    return row
+
+
+def update_password_usuario(usuario_id: int, password_actual: str, password_nueva: str) -> tuple[bool, str]:
+    df = fetch_df("SELECT password_hash FROM usuarios WHERE id = %s AND es_demo = FALSE", (usuario_id,))
+    if df.empty:
+        return False, "No se encontró la cuenta."
+    if not auth.verify_password(password_actual, df.iloc[0]["password_hash"]):
+        return False, "La contraseña actual es incorrecta."
+    nuevo_hash = auth.hash_password(password_nueva)
+    execute_write("UPDATE usuarios SET password_hash = %s WHERE id = %s", (nuevo_hash, usuario_id))
+    return True, "Contraseña actualizada."
 
 
 def create_usuario_con_onboarding(
@@ -30,18 +84,22 @@ def create_usuario_con_onboarding(
     horas_semanales: float,
     hormiga_pct_tope: float,
     fijos_iniciales: list[dict] | None = None,
+    password: str | None = None,
+    auth_provider: str = "local",
 ) -> int:
     horas_mensuales = round(horas_semanales * 4.33, 2)
     email_limpio = email.strip().lower() if email and email.strip() else None
+    pw_hash = auth.hash_password(password) if password else None
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO usuarios (nombre, email, moneda_base, horas_semanales, hormiga_pct_tope)
-                VALUES (%s, %s, 'ARS', %s, %s)
+                INSERT INTO usuarios
+                    (nombre, email, password_hash, auth_provider, es_demo, moneda_base, horas_semanales, hormiga_pct_tope)
+                VALUES (%s, %s, %s, %s, FALSE, 'ARS', %s, %s)
                 RETURNING id
                 """,
-                (nombre.strip(), email_limpio, horas_semanales, hormiga_pct_tope),
+                (nombre.strip(), email_limpio, pw_hash, auth_provider, horas_semanales, hormiga_pct_tope),
             )
             nuevo_id = int(cur.fetchone()[0])
             if sueldo_mensual > 0:
