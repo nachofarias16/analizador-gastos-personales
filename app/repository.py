@@ -469,14 +469,45 @@ def insert_gasto(
     monto: float,
     fecha: date,
     descripcion: str | None,
-) -> None:
+    es_innecesario: bool = False,
+) -> int:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO gastos (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion, es_innecesario)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion or None, bool(es_innecesario)),
+            )
+            gasto_id = int(cur.fetchone()[0])
+        conn.commit()
+    clear_read_cache()
+    return gasto_id
+
+
+def marcar_gasto_innecesario(gasto_id: int, es_innecesario: bool) -> None:
     execute_write(
-        """
-        INSERT INTO gastos (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        """,
-        (usuario_id, categoria_id, medio_pago_id, monto, fecha, descripcion or None),
+        "UPDATE gastos SET es_innecesario = %s WHERE id = %s",
+        (bool(es_innecesario), int(gasto_id)),
     )
+
+
+def count_innecesarios_ventana_3d(usuario_id: int, fecha_ref: date) -> int:
+    df = fetch_df(
+        """
+        SELECT COUNT(*)::INT AS total
+        FROM gastos
+        WHERE usuario_id = %s
+          AND es_innecesario = TRUE
+          AND fecha BETWEEN (%s::DATE - INTERVAL '2 days') AND %s::DATE
+        """,
+        (int(usuario_id), fecha_ref, fecha_ref),
+    )
+    if df.empty:
+        return 0
+    return int(df.iloc[0]["total"])
 
 
 def insert_ingreso(
