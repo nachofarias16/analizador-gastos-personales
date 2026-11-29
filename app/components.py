@@ -1,5 +1,7 @@
 from datetime import date
+import json
 import re
+import time
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
@@ -176,6 +178,119 @@ def inject_live_thousands_formatter() -> None:
     )
 
 
+def inject_sound_engine(sound_event: str | None = None, muted: bool = False) -> None:
+    event_js = json.dumps(sound_event or "")
+    event_id = int(time.time() * 1000) if sound_event else 0
+    muted_js = "true" if muted else "false"
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const win = window.parent;
+            const doc = win.document;
+
+            if (!win.__platappAudio) {{
+                const AudioCtx = win.AudioContext || win.webkitAudioContext;
+                let ctx = null;
+                let isMuted = false;
+
+                function ensureCtx() {{
+                    if (!AudioCtx) return null;
+                    if (!ctx) ctx = new AudioCtx();
+                    if (ctx.state === "suspended") {{
+                        ctx.resume().catch(() => {{}});
+                    }}
+                    return ctx;
+                }}
+
+                function tone(freqStart, freqEnd, duration, type, peakGain, delaySec) {{
+                    if (isMuted) return;
+                    const c = ensureCtx();
+                    if (!c) return;
+                    const t0 = c.currentTime + (delaySec || 0);
+                    const osc = c.createOscillator();
+                    const gain = c.createGain();
+                    osc.type = type || "sine";
+                    osc.frequency.setValueAtTime(freqStart, t0);
+                    if (freqEnd && freqEnd !== freqStart) {{
+                        osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + duration);
+                    }}
+                    gain.gain.setValueAtTime(0.0001, t0);
+                    gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.008);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+                    osc.connect(gain);
+                    gain.connect(c.destination);
+                    osc.start(t0);
+                    osc.stop(t0 + duration + 0.015);
+                }}
+
+                const flameNotes = [392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
+
+                win.__platappAudio = {{
+                    setMuted(flag) {{
+                        isMuted = !!flag;
+                    }},
+                    isMuted() {{
+                        return isMuted;
+                    }},
+                    play(kind, arg) {{
+                        if (isMuted) return;
+                        try {{
+                            if (kind === "tap") {{
+                                tone(520, 340, 0.036, "sine", 0.032, 0);
+                            }} else if (kind === "step") {{
+                                tone(440, 587.33, 0.068, "sine", 0.04, 0);
+                            }} else if (kind === "success") {{
+                                tone(523.25, 523.25, 0.11, "sine", 0.055, 0);
+                                tone(659.25, 659.25, 0.14, "sine", 0.055, 0.075);
+                                tone(783.99, 783.99, 0.22, "triangle", 0.038, 0.145);
+                            }} else if (kind === "delete") {{
+                                tone(340, 220, 0.085, "sine", 0.04, 0);
+                            }} else if (kind === "flame") {{
+                                const idx = Math.max(0, Math.min(flameNotes.length - 1, Number(arg) || 0));
+                                const note = flameNotes[idx];
+                                tone(note, note * 1.03, 0.16, "sine", 0.042, 0);
+                                tone(note * 1.5, note * 1.5, 0.14, "triangle", 0.018, 0.02);
+                            }} else if (kind === "flame_reset") {{
+                                tone(493.88, 329.63, 0.18, "sine", 0.035, 0);
+                            }} else if (kind === "complete") {{
+                                tone(523.25, 523.25, 0.12, "sine", 0.05, 0);
+                                tone(659.25, 659.25, 0.14, "sine", 0.05, 0.08);
+                                tone(783.99, 783.99, 0.16, "sine", 0.048, 0.16);
+                                tone(1046.5, 1046.5, 0.28, "triangle", 0.04, 0.24);
+                            }}
+                        }} catch (_) {{}}
+                    }}
+                }};
+
+                if (!win.__platappAudioBound) {{
+                    doc.addEventListener("pointerdown", function(e) {{
+                        const target = e.target && e.target.closest
+                            ? e.target.closest('button, [role="tab"], [data-testid="stBaseButton-segmented_control"], [data-testid="stBaseButton-segmented_controlActive"], summary')
+                            : null;
+                        if (!target) return;
+                        if (target.getAttribute("data-tour-btn") === "1") return;
+                        win.__platappAudio.play("tap");
+                    }}, true);
+                    win.__platappAudioBound = true;
+                }}
+            }}
+
+            win.__platappAudio.setMuted({muted_js});
+
+            const ev = {event_js};
+            const evId = {event_id};
+            if (ev && evId && win.__platappLastSoundId !== evId) {{
+                win.__platappLastSoundId = evId;
+                win.__platappAudio.play(ev);
+            }}
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def render_chart_header(titulo: str, insight: str) -> None:
     st.markdown(
         f"""
@@ -267,72 +382,121 @@ def render_hormiga_valor_card(monto_pesos: float, porcentaje: float) -> None:
     )
 
 
-def inject_spotlight_tour(usuario_nombre: str) -> None:
-    nombre_js = usuario_nombre.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
+def inject_spotlight_tour(
+    usuario_nombre: str,
+    start_step: int = 0,
+    run_id: int = 1,
+    ultimo_gasto_info: dict | None = None,
+) -> None:
+    nombre_js = json.dumps(usuario_nombre)
+    ultimo_js = json.dumps(ultimo_gasto_info or None)
+    start_idx = max(0, min(6, int(start_step)))
     components.html(
         f"""
         <script>
         (function() {{
             const win = window.parent;
             const doc = win.document;
+            const runId = String({int(run_id)});
+
+            if (win.sessionStorage.getItem("platapp_tour_dismissed_run") === runId) {{
+                return;
+            }}
 
             const old = doc.getElementById("platapp-tour-root");
             if (old) old.remove();
+            if (win.__platappFlameTimers) {{
+                win.__platappFlameTimers.forEach(clearTimeout);
+                win.__platappFlameTimers = [];
+            }}
+
+            const usuarioNombre = {nombre_js};
+            const ultimoGasto = {ultimo_js};
+
+            const paso4Body = ultimoGasto
+                ? `Mirá tu compra (${{ultimoGasto.detalle}}, ${{ultimoGasto.monto}}): te costó ${{ultimoGasto.horas}} de tu trabajo. Es importante entender el tiempo que gastamos en cosas que no necesitamos.`
+                : "Debajo de cada compra ves cuántas horas de tu trabajo te costó. Es importante entender el tiempo que gastamos en cosas que no necesitamos.";
 
             const steps = [
                 {{
                     target: null,
                     eyebrow: "Bienvenido a Platapp",
-                    title: "Hola, {nombre_js}. Te guiamos en 30 segundos",
-                    body: "Primero vamos a ver tus gastos fijos del mes, después tu saldo disponible real, tu racha y dónde consultar tus estadísticas.",
-                    cta: "Empezar  →"
+                    title: `Hola, ${{usuarioNombre}}. Armemos tu primer mes`,
+                    body: "En menos de un minuto vas a cargar un gasto fijo y tu última compra real para ver en vivo cómo responde tu disponible, cuánto tiempo de trabajo te cuesta cada compra y cómo funciona tu racha.",
+                    cta: "Empezar  →",
+                    action: null,
+                    altLabel: null
                 }},
                 {{
                     target: "fijos",
-                    eyebrow: "Paso 1 de 5 · Gastos fijos",
-                    title: "Cargá tus compromisos fijos una sola vez",
-                    body: "Alquiler, luz, gas, internet o gimnasio: se descuentan solos de tu disponible cada mes. Cuando cambie el precio, tocás Editar y listo.",
-                    cta: "Siguiente  →"
+                    eyebrow: "Paso 1 de 6 · Gastos fijos",
+                    title: "Cargá tus compromisos fijos del mes",
+                    body: "Mirá, acá podés ir cargando todos tus gastos fijos, como tu alquiler o lo que te suele venir de luz. ¿Por qué no probás agregar alguno ahora?",
+                    cta: "+ Agregar un gasto fijo",
+                    action: "open_fijo",
+                    altLabel: "Seguir sin cargar"
                 }},
                 {{
                     target: "balance",
-                    eyebrow: "Paso 2 de 5 · Tu disponible real",
-                    title: "Cuánta plata te queda para llegar a fin de mes",
-                    body: "Este número ya resta lo que gastaste y reserva tus fijos pendientes. Arriba a la derecha ves si a este ritmo cerrás el mes a favor.",
-                    cta: "Siguiente  →"
-                }},
-                {{
-                    target: "racha",
-                    eyebrow: "Paso 3 de 5 · Tu racha",
-                    title: "Cuidá tu llama sin gastos prescindibles",
-                    body: "Cada día consecutivo sin compras evitables agranda la llama y cambia su color por semana, hasta llegar al nivel violeta al cumplir un mes.",
-                    cta: "Siguiente  →"
+                    eyebrow: "Paso 2 de 6 · Tu plata libre",
+                    title: "Lo que te queda descontando tus fijos",
+                    body: "Acá ves la plata que te queda disponible para llegar a fin de mes, ya descontando tus gastos fijos. Así sabés en un vistazo qué tan libre llegás al cierre.",
+                    cta: "Siguiente  →",
+                    action: null,
+                    altLabel: null
                 }},
                 {{
                     target: "ultimos",
-                    eyebrow: "Paso 4 de 5 · Costo en tiempo",
-                    title: "Cada compra traducida a tu trabajo",
-                    body: "Debajo de cada monto ves cuántas horas de tu jornada te costó ese gasto. Para sumar uno nuevo, usá el botón verde + Nuevo gasto arriba.",
-                    cta: "Siguiente  →"
+                    eyebrow: "Paso 3 de 6 · Gastos del día a día",
+                    title: "Registrá tus gastos no fijos",
+                    body: "Acá vas cargando todos tus gastos que no son fijos: alguna salida, algún heladito o lo que sea. ¿Por qué no probás cargando tu última compra?",
+                    cta: "+ Cargar mi última compra",
+                    action: "open_gasto",
+                    altLabel: "Seguir sin cargar"
                 }},
                 {{
-                    target: "nav",
-                    eyebrow: "Paso 5 de 5 · Navegación",
-                    title: "Todo a un clic desde arriba",
-                    body: "Desde esta barra pasás en un toque a Estadísticas (con inflación oficial del INDEC y gasto hormiga) o a Movimientos para ver tu historial y editar fijos.",
-                    cta: "¡Listo, empezar!"
+                    target: "ultimo_item",
+                    eyebrow: "Paso 4 de 6 · Costo en tiempo",
+                    title: "Cada compra traducida a horas de trabajo",
+                    body: paso4Body,
+                    cta: "Siguiente  →",
+                    action: null,
+                    altLabel: null
+                }},
+                {{
+                    target: "racha",
+                    eyebrow: "Paso 5 de 6 · Tu racha",
+                    title: "Prendé y hacé crecer tu llama",
+                    body: "Cuando detectamos que mantenés controlados tus gastos hormiga e innecesarios, vas acumulando días en tu racha. Mirá cómo evoluciona la llama hasta su nivel máximo.",
+                    cta: "Siguiente  →",
+                    action: "flame_demo",
+                    altLabel: "Repetir llama"
+                }},
+                {{
+                    target: "nav_stats",
+                    eyebrow: "Paso 6 de 6 · Estadísticas",
+                    title: "Tu radiografía completa cuando quieras",
+                    body: "En Estadísticas podés ver tus gastos ajustados por inflación oficial del INDEC, el peso real de tus gastos hormiga y en qué rubros se te va la plata.",
+                    cta: "¡Listo, empezar!",
+                    action: null,
+                    altLabel: null
                 }}
             ];
 
+            function playSfx(kind, arg) {{
+                if (win.__platappAudio) win.__platappAudio.play(kind, arg);
+            }}
+
             const styleId = "platapp-tour-styles";
-            if (!doc.getElementById(styleId)) {{
-                const st = doc.createElement("style");
-                st.id = styleId;
-                st.textContent = `
+            const existingStyle = doc.getElementById(styleId);
+            if (existingStyle) existingStyle.remove();
+            const st = doc.createElement("style");
+            st.id = styleId;
+            st.textContent = `
                     #platapp-tour-root {{
                         position: fixed;
                         inset: 0;
-                        z-index: 999999;
+                        z-index: 2147483000;
                         pointer-events: auto;
                         opacity: 0;
                         transition: opacity 0.28s ease;
@@ -341,32 +505,32 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                     #platapp-tour-root.visible {{ opacity: 1; }}
                     .pt-shade {{
                         position: fixed;
-                        background: rgba(7, 9, 11, 0.72);
-                        backdrop-filter: blur(4px);
-                        -webkit-backdrop-filter: blur(4px);
-                        transition: all 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+                        background: rgba(7, 9, 11, 0.74);
+                        backdrop-filter: blur(5px);
+                        -webkit-backdrop-filter: blur(5px);
+                        transition: all 0.42s cubic-bezier(0.22, 1, 0.36, 1);
                     }}
                     .pt-ring {{
                         position: fixed;
                         border: 2px solid #10B981;
                         border-radius: 12px;
-                        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16), 0 12px 32px rgba(0, 0, 0, 0.45);
+                        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18), 0 12px 32px rgba(0, 0, 0, 0.48);
                         pointer-events: none;
-                        transition: all 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+                        transition: all 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
                     }}
                     .pt-card {{
                         position: fixed;
-                        width: 360px;
+                        width: 390px;
                         max-width: calc(100vw - 32px);
                         background: #16191D;
                         border: 1px solid #2C333C;
                         border-radius: 14px;
                         padding: 20px 22px;
-                        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
+                        box-shadow: 0 24px 56px rgba(0, 0, 0, 0.68);
                         color: #F4F4F0;
-                        transition: top 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-                                    left 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-                                    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+                        transition: top 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                                    left 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+                                    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
                                     opacity 0.24s ease;
                     }}
                     .pt-eyebrow {{
@@ -387,7 +551,7 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                     .pt-body {{
                         font-size: 0.88rem;
                         color: #B6BDC7;
-                        line-height: 1.5;
+                        line-height: 1.52;
                         margin-bottom: 16px;
                     }}
                     .pt-dots {{
@@ -414,25 +578,29 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                         justify-content: space-between;
                         align-items: center;
                         gap: 8px;
+                        flex-wrap: wrap;
                     }}
                     .pt-btn-group {{
                         display: flex;
                         gap: 8px;
+                        align-items: center;
                     }}
                     .pt-btn {{
                         border: none;
                         border-radius: 8px;
                         padding: 8px 14px;
-                        font-size: 0.84rem;
+                        font-size: 0.83rem;
                         font-weight: 600;
                         cursor: pointer;
                         font-family: inherit;
-                        transition: background 0.15s ease, color 0.15s ease;
+                        transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
                     }}
+                    .pt-btn:active {{ transform: scale(0.97); }}
                     .pt-btn-ghost {{
                         background: transparent;
                         color: #8E95A0;
                         padding-left: 4px;
+                        padding-right: 6px;
                     }}
                     .pt-btn-ghost:hover {{ color: #F4F4F0; }}
                     .pt-btn-sec {{
@@ -446,8 +614,12 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                     }}
                     .pt-btn-pri:hover {{ background: #34D399; }}
                 `;
-                doc.head.appendChild(st);
-            }}
+            doc.head.appendChild(st);
+
+            // Cierra cualquier popover abierto (como el menú de usuario) al iniciar el tour.
+            try {{
+                doc.dispatchEvent(new KeyboardEvent("keydown", {{ key: "Escape", code: "Escape", bubbles: true }}));
+            }} catch (_) {{}}
 
             const root = doc.createElement("div");
             root.id = "platapp-tour-root";
@@ -463,10 +635,11 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                     <div class="pt-title" id="pt-title"></div>
                     <div class="pt-body" id="pt-body"></div>
                     <div class="pt-actions">
-                        <button class="pt-btn pt-btn-ghost" id="pt-skip">Omitir</button>
+                        <button class="pt-btn pt-btn-ghost" id="pt-skip" data-tour-btn="1">Omitir</button>
                         <div class="pt-btn-group">
-                            <button class="pt-btn pt-btn-sec" id="pt-prev">←</button>
-                            <button class="pt-btn pt-btn-pri" id="pt-next"></button>
+                            <button class="pt-btn pt-btn-sec" id="pt-prev" data-tour-btn="1">←</button>
+                            <button class="pt-btn pt-btn-sec" id="pt-alt" data-tour-btn="1" style="display:none;"></button>
+                            <button class="pt-btn pt-btn-pri" id="pt-next" data-tour-btn="1"></button>
                         </div>
                     </div>
                 </div>
@@ -484,19 +657,180 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
             const elTitle = root.querySelector("#pt-title");
             const elBody = root.querySelector("#pt-body");
             const btnPrev = root.querySelector("#pt-prev");
+            const btnAlt = root.querySelector("#pt-alt");
             const btnNext = root.querySelector("#pt-next");
             const btnSkip = root.querySelector("#pt-skip");
 
-            let idx = 0;
+            let idx = {start_idx};
+            let flameOriginal = null;
+            win.__platappFlameTimers = [];
+
+            function findBorderedBox(anchor) {{
+                let el = anchor.parentElement;
+                while (el && el !== doc.body) {{
+                    const tid = el.getAttribute && el.getAttribute("data-testid");
+                    if (tid === "stVerticalBlockBorderWrapper") return el;
+                    const cs = win.getComputedStyle(el);
+                    if (
+                        cs &&
+                        cs.borderStyle &&
+                        cs.borderStyle !== "none" &&
+                        parseFloat(cs.borderWidth) > 0 &&
+                        el.getBoundingClientRect().height > 50
+                    ) {{
+                        return el;
+                    }}
+                    el = el.parentElement;
+                }}
+                return anchor.closest('[data-testid="stLayoutWrapper"]') || anchor.parentElement;
+            }}
 
             function findTarget(name) {{
                 if (!name) return null;
+                if (name === "ultimo_item") {{
+                    const firstRow = doc.querySelector('[data-tour-target="ultimo_item"]');
+                    if (firstRow) return firstRow;
+                    return doc.querySelector('[data-tour-target="ultimos"]');
+                }}
+                if (name === "nav_stats") {{
+                    const navAnchor = doc.querySelector('[data-tour-anchor="nav"]');
+                    const navRow = navAnchor ? navAnchor.closest('[data-testid="stHorizontalBlock"]') || navAnchor.parentElement : null;
+                    if (navRow) {{
+                        const buttons = Array.from(navRow.querySelectorAll("button"));
+                        const statsBtn = buttons.find(b => (b.innerText || "").trim().includes("Estadísticas"));
+                        if (statsBtn) return statsBtn;
+                        return navRow;
+                    }}
+                    return null;
+                }}
                 const direct = doc.querySelector(`[data-tour-target="${{name}}"]`);
                 if (direct) return direct;
                 const anchor = doc.querySelector(`[data-tour-anchor="${{name}}"]`);
                 if (!anchor) return null;
-                if (name === "nav") return anchor.closest('[data-testid="stHorizontalBlock"]') || anchor.parentElement;
-                return anchor.closest('[data-testid="stVerticalBlockBorderWrapper"]') || anchor.parentElement;
+                return findBorderedBox(anchor);
+            }}
+
+            function triggerStreamlitButton(kind) {{
+                if (kind === "open_fijo") {{
+                    const box = findTarget("fijos");
+                    const scopes = box ? [box, doc] : [doc];
+                    for (const sc of scopes) {{
+                        const btn = Array.from(sc.querySelectorAll("button")).find(
+                            b => !b.getAttribute("data-tour-btn") && (b.innerText || "").includes("Agregar fijo")
+                        );
+                        if (btn) {{ btn.click(); return true; }}
+                    }}
+                }}
+                if (kind === "open_gasto") {{
+                    const anchor = doc.querySelector('[data-tour-anchor="inicio_header"]');
+                    const row = anchor ? anchor.closest('[data-testid="stHorizontalBlock"]') : null;
+                    const scopes = row ? [row, doc] : [doc];
+                    for (const sc of scopes) {{
+                        const btn = Array.from(sc.querySelectorAll("button")).find(
+                            b => !b.getAttribute("data-tour-btn") && (b.innerText || "").includes("Nuevo gasto")
+                        );
+                        if (btn) {{ btn.click(); return true; }}
+                    }}
+                }}
+                return false;
+            }}
+
+            function captureFlameOriginal() {{
+                if (flameOriginal) return flameOriginal;
+                const card = doc.querySelector('[data-tour-target="racha"]');
+                if (!card) return null;
+                const svg = card.querySelector('[data-racha-svg="1"]');
+                const outer = card.querySelector('[data-racha-outer="1"]');
+                const inner = card.querySelector('[data-racha-inner="1"]');
+                const days = card.querySelector('[data-racha-days="1"]');
+                const badge = card.querySelector('[data-racha-badge="1"]');
+                const bar = card.querySelector('[data-racha-bar="1"]');
+                if (!svg || !outer || !inner) return null;
+                flameOriginal = {{
+                    cardBorder: card.style.borderLeftColor,
+                    size: svg.getAttribute("width"),
+                    filter: svg.style.filter,
+                    outer: outer.getAttribute("fill"),
+                    inner: inner.getAttribute("fill"),
+                    daysText: days ? days.textContent : "",
+                    badgeText: badge ? badge.textContent : "",
+                    badgeBg: badge ? badge.style.background : "",
+                    badgeColor: badge ? badge.style.color : "",
+                    badgeBorder: badge ? badge.style.borderColor : "",
+                    barWidth: bar ? bar.style.width : "0%",
+                    barBg: bar ? bar.style.background : ""
+                }};
+                return flameOriginal;
+            }}
+
+            function applyFlameVisual(state) {{
+                const card = doc.querySelector('[data-tour-target="racha"]');
+                if (!card) return;
+                const svg = card.querySelector('[data-racha-svg="1"]');
+                const outer = card.querySelector('[data-racha-outer="1"]');
+                const inner = card.querySelector('[data-racha-inner="1"]');
+                const days = card.querySelector('[data-racha-days="1"]');
+                const badge = card.querySelector('[data-racha-badge="1"]');
+                const bar = card.querySelector('[data-racha-bar="1"]');
+                if (!svg || !outer || !inner) return;
+
+                card.style.borderLeftColor = state.outer;
+                svg.setAttribute("width", String(state.size));
+                svg.setAttribute("height", String(state.size));
+                svg.style.filter = state.filter || `drop-shadow(0 0 12px ${{state.glow}})`;
+                svg.style.transform = state.scale ? `scale(${{state.scale}})` : "scale(1)";
+                outer.setAttribute("fill", state.outer);
+                inner.setAttribute("fill", state.inner);
+                if (days && state.daysText !== undefined) days.textContent = state.daysText;
+                if (badge && state.badgeText !== undefined) {{
+                    badge.textContent = state.badgeText;
+                    badge.style.background = state.badgeBg || state.glow;
+                    badge.style.color = state.badgeColor || state.inner;
+                    badge.style.borderColor = state.badgeBorder || state.outer;
+                }}
+                if (bar && state.barWidth !== undefined) {{
+                    bar.style.width = state.barWidth;
+                    bar.style.background = state.barBg || state.outer;
+                }}
+            }}
+
+            function stopFlameDemo(restore) {{
+                if (win.__platappFlameTimers) {{
+                    win.__platappFlameTimers.forEach(clearTimeout);
+                    win.__platappFlameTimers = [];
+                }}
+                if (restore && flameOriginal) {{
+                    applyFlameVisual(flameOriginal);
+                }}
+            }}
+
+            function runFlameDemo() {{
+                stopFlameDemo(false);
+                const orig = captureFlameOriginal();
+                if (!orig) return;
+
+                const demoTiers = [
+                    {{ daysText: "0 días", badgeText: "Sin racha activa", outer: "#64748B", inner: "#94A3B8", glow: "rgba(100,116,139,0.16)", size: 40, barWidth: "0%", scale: 0.96 }},
+                    {{ daysText: "2 días", badgeText: "Chispa inicial", outer: "#F59E0B", inner: "#FDE68A", glow: "rgba(245,158,11,0.28)", size: 48, barWidth: "66%", scale: 1.03 }},
+                    {{ daysText: "5 días", badgeText: "Llama en marcha", outer: "#F97316", inner: "#FED7AA", glow: "rgba(249,115,22,0.32)", size: 56, barWidth: "50%", scale: 1.05 }},
+                    {{ daysText: "10 días", badgeText: "Racha semanal", outer: "#EF4444", inner: "#FECACA", glow: "rgba(239,68,68,0.34)", size: 64, barWidth: "43%", scale: 1.07 }},
+                    {{ daysText: "20 días", badgeText: "Racha avanzada", outer: "#06B6D4", inner: "#CFFAFE", glow: "rgba(6,182,212,0.38)", size: 70, barWidth: "38%", scale: 1.09 }},
+                    {{ daysText: "30 días", badgeText: "Llama violeta (1 mes+)", outer: "#9333EA", inner: "#F5D0FE", glow: "rgba(147,51,234,0.46)", size: 78, barWidth: "100%", scale: 1.12 }}
+                ];
+
+                demoTiers.forEach((tier, i) => {{
+                    const t = setTimeout(() => {{
+                        applyFlameVisual(tier);
+                        playSfx("flame", i);
+                    }}, 320 + i * 760);
+                    win.__platappFlameTimers.push(t);
+                }});
+
+                const resetTimer = setTimeout(() => {{
+                    applyFlameVisual(orig);
+                    playSfx("flame_reset");
+                }}, 320 + demoTiers.length * 760 + 520);
+                win.__platappFlameTimers.push(resetTimer);
             }}
 
             function positionAll() {{
@@ -506,7 +840,6 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                 const target = findTarget(step.target);
 
                 if (!target) {{
-                    // Paso de bienvenida: difuminado completo con tarjeta centrada.
                     elTop.style.cssText = "top:0;left:0;width:100vw;height:100vh;";
                     elBottom.style.cssText = "top:100vh;left:0;width:100vw;height:0;";
                     elLeft.style.cssText = "top:0;left:0;width:0;height:0;";
@@ -538,8 +871,8 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                 elRing.style.width = `${{width}}px`;
                 elRing.style.height = `${{height}}px`;
 
-                const cardW = Math.min(360, vw - 32);
-                const cardH = elCard.offsetHeight || 220;
+                const cardW = Math.min(390, vw - 32);
+                const cardH = elCard.offsetHeight || 235;
                 let cardTop = bottom + 14;
                 if (cardTop + cardH > vh - 16) {{
                     cardTop = Math.max(16, top - cardH - 14);
@@ -552,12 +885,21 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
             }}
 
             function renderStep() {{
+                stopFlameDemo(true);
                 const step = steps[idx];
                 elEyebrow.textContent = step.eyebrow;
                 elTitle.textContent = step.title;
                 elBody.textContent = step.body;
                 btnNext.textContent = step.cta;
                 btnPrev.style.display = idx === 0 ? "none" : "inline-block";
+
+                if (step.altLabel) {{
+                    btnAlt.textContent = step.altLabel;
+                    btnAlt.style.display = "inline-block";
+                }} else {{
+                    btnAlt.style.display = "none";
+                }}
+
                 elDots.innerHTML = steps.map((_, i) =>
                     `<span class="pt-dot ${{i === idx ? 'active' : (i < idx ? 'done' : '')}}"></span>`
                 ).join("");
@@ -565,33 +907,71 @@ def inject_spotlight_tour(usuario_nombre: str) -> None:
                 const target = findTarget(step.target);
                 if (target) {{
                     target.scrollIntoView({{ behavior: "smooth", block: "center" }});
-                    setTimeout(positionAll, 240);
+                    setTimeout(positionAll, 260);
                 }}
                 positionAll();
+
+                if (step.action === "flame_demo") {{
+                    setTimeout(runFlameDemo, 300);
+                }}
             }}
 
-            function closeTour() {{
+            function closeTour(markDismissed) {{
+                stopFlameDemo(true);
+                if (markDismissed) {{
+                    win.sessionStorage.setItem("platapp_tour_dismissed_run", runId);
+                }}
                 root.classList.remove("visible");
                 win.removeEventListener("resize", positionAll);
                 win.removeEventListener("scroll", positionAll, true);
-                setTimeout(() => root.remove(), 280);
+                setTimeout(() => root.remove(), 260);
             }}
 
             btnNext.addEventListener("click", () => {{
+                const step = steps[idx];
+                if (step.action === "open_fijo" || step.action === "open_gasto") {{
+                    playSfx("step");
+                    closeTour(false);
+                    setTimeout(() => {{
+                        triggerStreamlitButton(step.action);
+                    }}, 140);
+                    return;
+                }}
                 if (idx < steps.length - 1) {{
+                    playSfx("step");
                     idx += 1;
                     renderStep();
                 }} else {{
-                    closeTour();
+                    playSfx("complete");
+                    closeTour(true);
                 }}
             }});
+
+            btnAlt.addEventListener("click", () => {{
+                const step = steps[idx];
+                if (step.action === "flame_demo") {{
+                    runFlameDemo();
+                    return;
+                }}
+                if (idx < steps.length - 1) {{
+                    playSfx("step");
+                    idx += 1;
+                    renderStep();
+                }}
+            }});
+
             btnPrev.addEventListener("click", () => {{
                 if (idx > 0) {{
+                    playSfx("step");
                     idx -= 1;
                     renderStep();
                 }}
             }});
-            btnSkip.addEventListener("click", closeTour);
+
+            btnSkip.addEventListener("click", () => {{
+                playSfx("tap");
+                closeTour(true);
+            }});
 
             win.addEventListener("resize", positionAll);
             win.addEventListener("scroll", positionAll, true);
@@ -680,14 +1060,15 @@ def render_balance_hero(
 
 def render_recent_expenses_list(df: pd.DataFrame) -> None:
     items_html = []
-    for _, row in df.iterrows():
+    for row_idx, (_, row) in enumerate(df.iterrows()):
         rubro = str(row["categoria"])
         detalle = str(row["descripcion"]) if pd.notna(row["descripcion"]) and str(row["descripcion"]).strip() else "Sin detalle"
         fecha_str = pd.to_datetime(row["fecha"]).strftime("%d/%m")
         monto_str = fmt_ars(row["monto"])
         horas_str = fmt_horas(row["horas_trabajo"])
+        tour_attr = ' data-tour-target="ultimo_item"' if row_idx == 0 else ""
         items_html.append(
-            f'<div style="display:flex;justify-content:space-between;align-items:center;'
+            f'<div{tour_attr} style="display:flex;justify-content:space-between;align-items:center;'
             f'padding:11px 14px;border-bottom:1px solid #22262C;">'
             f'<div>'
             f'<div style="font-size:0.92rem;font-weight:600;color:#F4F4F0;">{rubro}</div>'
@@ -817,11 +1198,15 @@ def _streak_tier(dias: int) -> dict:
 
 def _flame_svg(size: int, outer: str, inner: str, glow: str) -> str:
     return (
-        f'<svg width="{size}" height="{size}" viewBox="0 0 64 64" fill="none" '
-        f'style="filter: drop-shadow(0 0 10px {glow}); flex-shrink: 0;">'
-        f'<path d="M33 4C33 4 49 17 49 35C49 47 41 58 32 58C21 58 15 48 15 37'
+        f'<svg data-racha-svg="1" width="{size}" height="{size}" viewBox="0 0 64 64" fill="none" '
+        f'style="filter: drop-shadow(0 0 10px {glow}); flex-shrink: 0; '
+        f'transition: width 0.52s cubic-bezier(0.22,1,0.36,1), height 0.52s cubic-bezier(0.22,1,0.36,1), '
+        f'filter 0.52s ease, transform 0.52s cubic-bezier(0.22,1,0.36,1);">'
+        f'<path data-racha-outer="1" style="transition: fill 0.52s ease;" '
+        f'd="M33 4C33 4 49 17 49 35C49 47 41 58 32 58C21 58 15 48 15 37'
         f'C15 28 21 21 24 18C24 23 26 26 28 26C26 17 33 4 33 4Z" fill="{outer}"/>'
-        f'<path d="M33 22C33 22 42 30 42 40C42 48 37 54 32 54C26 54 22 48 22 41'
+        f'<path data-racha-inner="1" style="transition: fill 0.52s ease;" '
+        f'd="M33 22C33 22 42 30 42 40C42 48 37 54 32 54C26 54 22 48 22 41'
         f'C22 36 26 31 28 29C28 32 29 34 31 34C30 29 33 22 33 22Z" fill="{inner}"/>'
         f"</svg>"
     )
@@ -856,19 +1241,20 @@ def render_streak_card(
         align-items: center;
         gap: 18px;
         margin-bottom: 16px;
+        transition: border-left-color 0.52s ease;
     ">
-        <div style="display:flex; align-items:center; justify-content:center; min-width:78px;">
+        <div style="display:flex; align-items:center; justify-content:center; min-width:78px; min-height:78px;">
             {svg}
         </div>
         <div style="flex: 1;">
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <span class="mono" style="font-size: 1.3rem; font-weight: 700; color: #F4F4F0;">
+                <span data-racha-days="1" class="mono" style="font-size: 1.3rem; font-weight: 700; color: #F4F4F0;">
                     {racha_actual} {'día' if racha_actual == 1 else 'días'}
                 </span>
                 <span style="font-size: 1rem; font-weight: 600; color: #D1D5DB;">
                     sin gastos prescindibles
                 </span>
-                <span style="
+                <span data-racha-badge="1" style="
                     background: {tier['glow']};
                     color: {tier['inner']};
                     border: 1px solid {tier['outer']};
@@ -876,13 +1262,14 @@ def render_streak_card(
                     padding: 1px 8px;
                     font-size: 0.74rem;
                     font-weight: 600;
+                    transition: all 0.45s ease;
                 ">{tier['nivel']}</span>
             </div>
             <p style="margin: 4px 0 9px 0; color: #9CA3AF; font-size: 0.87rem;">
                 {tier['mensaje']}
             </p>
             <div style="background: #242930; border-radius: 999px; height: 6px; overflow: hidden; margin-bottom: 7px;">
-                <div style="width: {progreso}%; height: 100%; background: {tier['outer']}; border-radius: 999px;"></div>
+                <div data-racha-bar="1" style="width: {progreso}%; height: 100%; background: {tier['outer']}; border-radius: 999px; transition: width 0.55s cubic-bezier(0.22,1,0.36,1), background-color 0.52s ease;"></div>
             </div>
             <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size: 0.78rem; color: #8E95A0;">
                 <span>{tier['next_label']}</span>
@@ -1107,7 +1494,9 @@ def render_onboarding_dialog(usuarios_demo_df: pd.DataFrame, repo, google_dispon
             st.session_state["usuario_id"] = nuevo_id
             st.session_state["es_sesion_demo"] = False
             st.session_state["mostrar_onboarding"] = False
-            st.session_state["lanzar_tour"] = True
+            st.session_state["tour_stage"] = 1
+            st.session_state["tour_run_id"] = int(st.session_state.get("tour_run_id", 0)) + 1
+            st.session_state["sound_event"] = "success"
             st.session_state["modo_vista"] = "Inicio"
             st.session_state["ob_step"] = 1
             for k in (
@@ -1161,6 +1550,9 @@ def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_a
             st.error("Ingresá un monto válido mayor a 0.")
         else:
             repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
+            st.session_state["sound_event"] = "success"
+            if st.session_state.get("tour_stage") in (1, 2):
+                st.session_state["tour_stage"] = 3
             st.rerun()
 
 
@@ -1185,6 +1577,7 @@ def render_nuevo_ingreso_dialog(usuario_id: int, horas_sem_guardadas: float, rep
             st.error("Ingresá una cantidad de horas válida (1 a 744).")
         else:
             repo.insert_ingreso(usuario_id, i_monto, i_fecha, i_horas, i_desc)
+            st.session_state["sound_event"] = "success"
             st.rerun()
 
 
@@ -1245,6 +1638,9 @@ def render_nuevo_fijo_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_ac
                 fr_monto,
                 int(fr_dia),
             )
+            st.session_state["sound_event"] = "success"
+            if st.session_state.get("tour_stage") == 1:
+                st.session_state["tour_stage"] = 2
             st.rerun()
 
 
@@ -1293,6 +1689,7 @@ def render_editar_fijo_dialog(fijo: dict, cats_activas: pd.DataFrame, mps_activo
                 monto_estimado=ed_monto,
                 dia_vencimiento=int(ed_dia),
             )
+            st.session_state["sound_event"] = "success"
             st.rerun()
 
     activo_actual = bool(fijo.get("activo", True))
@@ -1326,4 +1723,5 @@ def render_pagar_fijo_dialog(usuario_id: int, fijo_row: dict, repo) -> None:
                 fecha=fecha_pago,
                 descripcion=str(fijo_row["nombre"]),
             )
+            st.session_state["sound_event"] = "success"
             st.rerun()

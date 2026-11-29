@@ -39,6 +39,10 @@ def _auto_sync_ipc() -> tuple[int, str]:
 
 def main() -> None:
     ui.inject_live_thousands_formatter()
+    ui.inject_sound_engine(
+        sound_event=st.session_state.pop("sound_event", None),
+        muted=bool(st.session_state.get("sonidos_silenciados", False)),
+    )
 
     try:
         _bootstrap_db()
@@ -146,8 +150,15 @@ def main() -> None:
                         st.rerun()
                 if st.button("Recorrido guiado", use_container_width=True):
                     st.session_state["modo_vista"] = "Inicio"
-                    st.session_state["lanzar_tour"] = True
+                    st.session_state["tour_stage"] = 1
+                    st.session_state["tour_run_id"] = int(st.session_state.get("tour_run_id", 0)) + 1
                     st.rerun()
+                sonidos_on = st.toggle(
+                    "Sonidos",
+                    value=not bool(st.session_state.get("sonidos_silenciados", False)),
+                    key="toggle_sonidos_demo",
+                )
+                st.session_state["sonidos_silenciados"] = not sonidos_on
                 if st.button("Crear mi cuenta privada", type="primary", use_container_width=True):
                     st.session_state["ob_step"] = 1
                     st.session_state["mostrar_onboarding"] = True
@@ -157,8 +168,15 @@ def main() -> None:
                     st.caption(usuario_email)
                 if st.button("Recorrido guiado", use_container_width=True):
                     st.session_state["modo_vista"] = "Inicio"
-                    st.session_state["lanzar_tour"] = True
+                    st.session_state["tour_stage"] = 1
+                    st.session_state["tour_run_id"] = int(st.session_state.get("tour_run_id", 0)) + 1
                     st.rerun()
+                sonidos_on = st.toggle(
+                    "Sonidos",
+                    value=not bool(st.session_state.get("sonidos_silenciados", False)),
+                    key="toggle_sonidos_priv",
+                )
+                st.session_state["sonidos_silenciados"] = not sonidos_on
                 if usuario_provider == "local":
                     if st.button("Cambiar contraseña", use_container_width=True):
                         st.session_state["abrir_cambiar_clave"] = True
@@ -186,32 +204,40 @@ def main() -> None:
     mps_activos = repo.get_medios_pago(solo_activos=True)
 
     # Modales de acción rápida.
+    dialog_abierto = False
     if st.session_state.get("abrir_nuevo_gasto"):
         st.session_state["abrir_nuevo_gasto"] = False
+        dialog_abierto = True
         ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
 
     if st.session_state.get("abrir_nuevo_ingreso"):
         st.session_state["abrir_nuevo_ingreso"] = False
+        dialog_abierto = True
         ui.render_nuevo_ingreso_dialog(usuario_id, horas_sem_guardadas, repo)
 
     if st.session_state.get("abrir_importar_csv"):
         st.session_state["abrir_importar_csv"] = False
+        dialog_abierto = True
         ui.render_importar_csv_dialog(usuario_id, usuario_nombre, repo)
 
     if st.session_state.get("abrir_nuevo_fijo"):
         st.session_state["abrir_nuevo_fijo"] = False
+        dialog_abierto = True
         ui.render_nuevo_fijo_dialog(usuario_id, cats_activas, mps_activos, repo)
 
     if st.session_state.get("fijo_a_editar"):
         fijo_ed = st.session_state.pop("fijo_a_editar")
+        dialog_abierto = True
         ui.render_editar_fijo_dialog(fijo_ed, cats_activas, mps_activos, repo)
 
     if st.session_state.get("fijo_a_pagar"):
         fijo_sel = st.session_state.pop("fijo_a_pagar")
+        dialog_abierto = True
         ui.render_pagar_fijo_dialog(usuario_id, fijo_sel, repo)
 
     if st.session_state.get("abrir_cambiar_clave"):
         st.session_state["abrir_cambiar_clave"] = False
+        dialog_abierto = True
         ui.render_cambiar_clave_dialog(usuario_id, repo)
 
     if modo == "Inicio":
@@ -226,6 +252,7 @@ def main() -> None:
         head_izq, head_der = st.columns([0.76, 0.24], vertical_alignment="center")
         with head_izq:
             st.markdown(
+                f'<span data-tour-anchor="inicio_header"></span>'
                 f'<div style="display:flex;align-items:baseline;gap:12px;">'
                 f'<h2 style="margin:0;font-weight:700;color:#F4F4F0;letter-spacing:-0.02em;">{usuario_nombre}</h2>'
                 f'<span class="mono" style="font-size:0.8rem;color:#8E95A0;">Período {mes_label_hdr}</span>'
@@ -371,8 +398,30 @@ def main() -> None:
                 with st.container(border=True):
                     st.write("Sin límites definidos todavía. Podés crearlos en Movimientos → Ajustes.")
 
-        if st.session_state.pop("lanzar_tour", False):
-            ui.inject_spotlight_tour(usuario_nombre)
+        tour_stage = int(st.session_state.get("tour_stage", 0))
+        if not dialog_abierto and tour_stage in (1, 2, 3):
+            start_map = {1: 0, 2: 2, 3: 4}
+            ultimo_info = None
+            if not horas_df.empty:
+                u0 = horas_df.iloc[0]
+                det_txt = (
+                    str(u0["descripcion"]).strip()
+                    if pd.notna(u0["descripcion"]) and str(u0["descripcion"]).strip()
+                    else str(u0["categoria"])
+                )
+                ultimo_info = {
+                    "detalle": det_txt,
+                    "monto": ui.fmt_ars(u0["monto"]),
+                    "horas": ui.fmt_horas(u0["horas_trabajo"]),
+                }
+            ui.inject_spotlight_tour(
+                usuario_nombre=usuario_nombre,
+                start_step=start_map[tour_stage],
+                run_id=int(st.session_state.get("tour_run_id", 1)),
+                ultimo_gasto_info=ultimo_info,
+            )
+            if tour_stage == 3:
+                st.session_state["tour_stage"] = 0
 
     elif modo == "Estadísticas":
         st_izq, st_der = st.columns([0.80, 0.20], vertical_alignment="center")
@@ -744,6 +793,7 @@ def main() -> None:
                                 st.error("Ingresá un monto tope válido.")
                             else:
                                 repo.upsert_presupuesto(usuario_id, pr_cat_map[pr_cat], pr_mes, pr_tope)
+                                st.session_state["sound_event"] = "success"
                                 st.success("Límite guardado.")
                                 st.rerun()
 
@@ -756,6 +806,7 @@ def main() -> None:
                         if st.form_submit_button("Crear rubro"):
                             try:
                                 repo.create_categoria(c_nom, c_tipo, c_presc)
+                                st.session_state["sound_event"] = "success"
                                 st.success("Rubro creado.")
                                 st.rerun()
                             except Exception as exc:
