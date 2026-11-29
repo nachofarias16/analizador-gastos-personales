@@ -176,9 +176,26 @@ def inject_live_thousands_formatter() -> None:
                 });
             }
 
+            function scheduleBind() {
+                if (window.parent.__milesTimer) return;
+                window.parent.__milesTimer = setTimeout(() => {
+                    window.parent.__milesTimer = null;
+                    bindInputs();
+                }, 140);
+            }
+
             bindInputs();
             if (!window.parent.__milesObserver) {
-                const obs = new MutationObserver(bindInputs);
+                const obs = new MutationObserver((mutations) => {
+                    for (const m of mutations) {
+                        const t = m.target;
+                        if (t && t.closest && t.closest("#tincho-root, #tincho-stage-root, #platapp-tour-root")) {
+                            continue;
+                        }
+                        scheduleBind();
+                        break;
+                    }
+                });
                 obs.observe(doc.body, { childList: true, subtree: true });
                 window.parent.__milesObserver = obs;
             }
@@ -189,7 +206,7 @@ def inject_live_thousands_formatter() -> None:
     )
 
 
-def inject_sound_engine(sound_event: str | None = None, muted: bool = False) -> None:
+def inject_client_runtime(sound_event: str | None = None, muted: bool = False) -> None:
     event_js = json.dumps(sound_event or "")
     event_id = int(time.time() * 1000) if sound_event else 0
     muted_js = "true" if muted else "false"
@@ -200,6 +217,63 @@ def inject_sound_engine(sound_event: str | None = None, muted: bool = False) -> 
             const win = window.parent;
             const doc = win.document;
 
+            // 1. Formateador de miles en vivo (con debounce para no recargar el hilo principal en móvil).
+            if (!win.__milesObserver) {{
+                const nativeSetter = Object.getOwnPropertyDescriptor(
+                    win.HTMLInputElement.prototype, "value"
+                ).set;
+                function formatDigits(raw) {{
+                    const digits = raw.replace(/\\D/g, "");
+                    if (!digits) return "";
+                    return digits.replace(/\\B(?=(\\d{{3}})+(?!\\d))/g, ".");
+                }}
+                function bindInputs() {{
+                    const inputs = doc.querySelectorAll(
+                        'input[placeholder*="1.500.000"], input[placeholder*="450.000"], input[placeholder*="15.000"], input[placeholder*="150.000"]'
+                    );
+                    inputs.forEach((el) => {{
+                        if (el.dataset.milesBound === "1") return;
+                        el.dataset.milesBound = "1";
+                        el.addEventListener("input", () => {{
+                            const prev = el.value;
+                            const selEnd = el.selectionEnd || prev.length;
+                            const digitsBefore = prev.slice(0, selEnd).replace(/\\D/g, "").length;
+                            const formatted = formatDigits(prev);
+                            if (formatted === prev) return;
+                            nativeSetter.call(el, formatted);
+                            el.dispatchEvent(new Event("input", {{ bubbles: true }}));
+                            let pos = 0, seen = 0;
+                            while (pos < formatted.length && seen < digitsBefore) {{
+                                if (/\\d/.test(formatted[pos])) seen++;
+                                pos++;
+                            }}
+                            el.setSelectionRange(pos, pos);
+                        }});
+                    }});
+                }}
+                function scheduleBind() {{
+                    if (win.__milesTimer) return;
+                    win.__milesTimer = setTimeout(() => {{
+                        win.__milesTimer = null;
+                        bindInputs();
+                    }}, 140);
+                }}
+                bindInputs();
+                const obs = new MutationObserver((mutations) => {{
+                    for (const m of mutations) {{
+                        const t = m.target;
+                        if (t && t.closest && t.closest("#tincho-root, #tincho-stage-root, #platapp-tour-root")) {{
+                            continue;
+                        }}
+                        scheduleBind();
+                        break;
+                    }}
+                }});
+                obs.observe(doc.body, {{ childList: true, subtree: true }});
+                win.__milesObserver = obs;
+            }}
+
+            // 2. Motor de sonidos Web Audio (se inicializa una sola vez por sesión de navegador).
             if (!win.__platappAudio) {{
                 const AudioCtx = win.AudioContext || win.webkitAudioContext;
                 let ctx = null;
@@ -300,6 +374,10 @@ def inject_sound_engine(sound_event: str | None = None, muted: bool = False) -> 
         """,
         height=0,
     )
+
+
+def inject_sound_engine(sound_event: str | None = None, muted: bool = False) -> None:
+    inject_client_runtime(sound_event=sound_event, muted=muted)
 
 
 def render_chart_header(titulo: str, insight: str) -> None:

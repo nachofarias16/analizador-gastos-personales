@@ -4,10 +4,17 @@ import pandas as pd
 import streamlit as st
 
 from app import auth
-from app.db import clear_read_cache, execute_write, fetch_df, get_connection, run_query_file
+from app.db import (
+    clear_read_cache,
+    execute_write,
+    fetch_df,
+    get_connection,
+    register_cache_clearer,
+    run_query_file,
+)
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def get_usuarios_demo() -> pd.DataFrame:
     return fetch_df(
         """
@@ -311,7 +318,7 @@ def get_ultimo_ingreso_mensual(usuario_id: int) -> float:
     return float(df.loc[0, "ingreso_mes"])
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
     where = "WHERE activa = TRUE" if solo_activas else ""
     return fetch_df(
@@ -319,7 +326,7 @@ def get_categorias(solo_activas: bool = False) -> pd.DataFrame:
     )
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def get_medios_pago(solo_activos: bool = True) -> pd.DataFrame:
     where = "WHERE activo = TRUE" if solo_activos else ""
     return fetch_df(
@@ -327,7 +334,7 @@ def get_medios_pago(solo_activos: bool = True) -> pd.DataFrame:
     )
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def get_ipc_mensual() -> pd.DataFrame:
     return fetch_df(
         """
@@ -534,6 +541,7 @@ def create_categoria(nombre: str, tipo: str, prescindible: bool) -> None:
         """,
         (nombre.strip(), tipo, prescindible),
     )
+    get_categorias.clear()
 
 
 def toggle_categoria(categoria_id: int, activa: bool) -> None:
@@ -541,6 +549,7 @@ def toggle_categoria(categoria_id: int, activa: bool) -> None:
         "UPDATE categorias SET activa = %s WHERE id = %s",
         (activa, categoria_id),
     )
+    get_categorias.clear()
 
 
 def upsert_ipc(mes: date, indice: float, fuente: str = "INDEC") -> None:
@@ -556,6 +565,7 @@ def upsert_ipc(mes: date, indice: float, fuente: str = "INDEC") -> None:
         """,
         (primer_dia, indice, fuente.strip() or "INDEC"),
     )
+    get_ipc_mensual.clear()
 
 
 def upsert_presupuesto(usuario_id: int, categoria_id: int, mes: date, monto_tope: float) -> None:
@@ -636,3 +646,28 @@ def importar_gastos_csv(usuario_id: int, df_csv: pd.DataFrame) -> tuple[int, lis
         clear_read_cache()
 
     return len(filas_validas), errores
+
+
+def _clear_user_read_caches() -> None:
+    for fn in (
+        get_usuario_por_id,
+        get_fijos_recurrentes_mes,
+        get_todos_fijos_recurrentes,
+        get_historial_movimientos,
+        get_ultimo_ingreso_mensual,
+        get_rango_fechas_usuario,
+        get_meses_disponibles,
+        get_gasto_real_vs_nominal,
+        get_costo_horas_trabajo,
+        get_gasto_hormiga,
+        get_estacionalidad,
+        get_rachas,
+        get_fijos_vs_variables,
+        get_proyeccion_fin_de_mes,
+        get_gastos_anomalos,
+        get_alertas_presupuesto,
+    ):
+        fn.clear()
+
+
+register_cache_clearer(_clear_user_read_caches)
