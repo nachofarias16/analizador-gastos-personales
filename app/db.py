@@ -15,6 +15,13 @@ DB_DIR = BASE_DIR / "db"
 
 _conn_lock = threading.RLock()
 _shared_conn: psycopg.Connection | None = None
+_sql_cache: dict[str, str] = {}
+_cache_clearers: list = []
+
+
+def register_cache_clearer(fn) -> None:
+    if fn not in _cache_clearers:
+        _cache_clearers.append(fn)
 
 
 def _secrets_file_exists() -> bool:
@@ -94,6 +101,13 @@ def get_connection():
 
 
 def clear_read_cache() -> None:
+    if _cache_clearers:
+        for fn in _cache_clearers:
+            try:
+                fn()
+            except Exception:
+                pass
+        return
     try:
         import streamlit as st
 
@@ -146,16 +160,27 @@ def _run_with_retry(fn):
 
 
 def run_query_file(filename: str, app_params: dict[str, Any] | None = None) -> pd.DataFrame:
-    sql_path = QUERIES_DIR / filename
-    sql = sql_path.read_text(encoding="utf-8")
+    sql = _sql_cache.get(filename)
+    if sql is None:
+        sql = (QUERIES_DIR / filename).read_text(encoding="utf-8")
+        _sql_cache[filename] = sql
+
+    keys: list[str] = []
+    vals: list[str] = []
+    if app_params:
+        for key, value in app_params.items():
+            if value is not None:
+                keys.append(f"app.{key}")
+                vals.append(str(value))
 
     def _op():
         with get_connection() as conn:
             with conn.cursor() as cur:
-                if app_params:
-                    for key, value in app_params.items():
-                        if value is not None:
-                            cur.execute("SELECT set_config(%s, %s, true)", (f"app.{key}", str(value)))
+                if keys:
+                    cur.execute(
+                        "SELECT set_config(k, v, true) FROM unnest(%s::text[], %s::text[]) AS t(k, v)",
+                        (keys, vals),
+                    )
                 cur.execute(sql)
                 columns = [desc.name for desc in cur.description]
                 rows = cur.fetchall()

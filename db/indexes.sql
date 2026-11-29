@@ -20,3 +20,7 @@ CREATE INDEX idx_presupuestos_usuario_mes
 CREATE INDEX idx_fijos_recurrentes_usuario_activos
     ON gastos_fijos_recurrentes (usuario_id, dia_vencimiento)
     WHERE activo = TRUE;
+
+CREATE INDEX idx_gastos_usuario_innecesario_fecha
+    ON gastos (usuario_id, fecha)
+    WHERE es_innecesario = TRUE;

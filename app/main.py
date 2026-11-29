@@ -34,21 +34,15 @@ def _bootstrap_db() -> bool:
     return db.ensure_database_initialized()
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def _auto_sync_ipc() -> tuple[int, str]:
-    return ipc_sync.sync_ipc_desde_indec(timeout=6)
-
-
 def main() -> None:
-    ui.inject_live_thousands_formatter()
-    ui.inject_sound_engine(
+    ui.inject_client_runtime(
         sound_event=st.session_state.pop("sound_event", None),
         muted=bool(st.session_state.get("sonidos_silenciados", False)),
     )
 
     try:
         _bootstrap_db()
-        _auto_sync_ipc()
+        ipc_sync.start_background_ipc_sync()
         usuarios_demo_df = repo.get_usuarios_demo()
     except Exception as exc:
         st.error(f"No se pudo conectar a PostgreSQL: {exc}")
@@ -852,9 +846,9 @@ def main() -> None:
                     st.markdown("#### Inflación oficial (INDEC)")
                     st.caption("Sincronizada automáticamente desde datos.gob.ar (IPC Nivel General Nacional).")
                     if st.button("Actualizar IPC ahora", use_container_width=True):
-                        _auto_sync_ipc.clear()
-                        n_sync, msg_sync = ipc_sync.sync_ipc_desde_indec()
+                        n_sync, msg_sync = ipc_sync.sync_ipc_desde_indec(timeout=8, clear_cache=True)
                         if n_sync > 0:
+                            repo.get_ipc_mensual.clear()
                             st.success(msg_sync)
                             st.rerun()
                         else:
