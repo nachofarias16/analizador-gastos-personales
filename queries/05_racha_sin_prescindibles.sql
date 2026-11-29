@@ -1,4 +1,4 @@
--- RF-11: Racha actual y mejor racha histórica de días consecutivos sin gastos prescindibles (gaps and islands).
+-- RF-11: Racha actual y mejor racha histórica (se corta al acumular 3 gastos innecesarios en una ventana de 3 días).
 
 WITH params AS (
     SELECT
@@ -25,14 +25,20 @@ calendario AS (
     FROM rango_efectivo r
     CROSS JOIN LATERAL generate_series(r.fecha_inicio, r.fecha_corte, INTERVAL '1 day') AS gs
 ),
-dias_prescindibles AS (
+dias_quiebre AS (
     SELECT DISTINCT
-        g.fecha AS dia
-    FROM gastos g
-    JOIN categorias c ON c.id = g.categoria_id
-    JOIN rango_efectivo r ON r.usuario_id = g.usuario_id
-    WHERE c.prescindible = TRUE
-      AND g.fecha BETWEEN r.fecha_inicio AND r.fecha_corte
+        g1.fecha AS dia
+    FROM gastos g1
+    JOIN rango_efectivo r ON r.usuario_id = g1.usuario_id
+    WHERE g1.es_innecesario = TRUE
+      AND g1.fecha BETWEEN r.fecha_inicio AND r.fecha_corte
+      AND (
+          SELECT COUNT(*)
+          FROM gastos g2
+          WHERE g2.usuario_id = g1.usuario_id
+            AND g2.es_innecesario = TRUE
+            AND g2.fecha BETWEEN g1.fecha - INTERVAL '2 days' AND g1.fecha
+      ) >= 3
 ),
 dias_limpios AS (
     SELECT
@@ -40,8 +46,8 @@ dias_limpios AS (
         cal.fecha_corte,
         cal.dia - (ROW_NUMBER() OVER (ORDER BY cal.dia))::INT AS grupo_isla
     FROM calendario cal
-    LEFT JOIN dias_prescindibles dp ON dp.dia = cal.dia
-    WHERE dp.dia IS NULL
+    LEFT JOIN dias_quiebre dq ON dq.dia = cal.dia
+    WHERE dq.dia IS NULL
 ),
 rachas AS (
     SELECT
@@ -63,6 +69,13 @@ racha_actual AS (
     FROM rachas
     WHERE es_actual = TRUE
     LIMIT 1
+),
+conteo_reciente AS (
+    SELECT COUNT(*)::INT AS innecesarios_ultimos_3d
+    FROM gastos g
+    JOIN rango_efectivo r ON r.usuario_id = g.usuario_id
+    WHERE g.es_innecesario = TRUE
+      AND g.fecha BETWEEN r.fecha_corte - INTERVAL '2 days' AND r.fecha_corte
 )
 SELECT
     r.fecha_corte,
@@ -71,7 +84,9 @@ SELECT
     COALESCE(mr.duracion_dias, 0) AS mejor_racha_dias,
     mr.fecha_inicio AS inicio_mejor_racha,
     mr.fecha_fin AS fin_mejor_racha,
-    (SELECT MAX(dia) FROM dias_prescindibles) AS ultimo_gasto_prescindible
+    (SELECT MAX(dia) FROM dias_quiebre) AS ultimo_gasto_prescindible,
+    COALESCE(cr.innecesarios_ultimos_3d, 0) AS innecesarios_ultimos_3d
 FROM rango_efectivo r
 LEFT JOIN racha_actual ra ON TRUE
-LEFT JOIN mejor_racha mr ON TRUE;
+LEFT JOIN mejor_racha mr ON TRUE
+LEFT JOIN conteo_reciente cr ON TRUE;

@@ -53,6 +53,7 @@ CREATE TABLE gastos (
     monto NUMERIC(12, 2) NOT NULL CHECK (monto > 0),
     fecha DATE NOT NULL,
     descripcion VARCHAR(250),
+    es_innecesario BOOLEAN NOT NULL DEFAULT FALSE,
     creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
