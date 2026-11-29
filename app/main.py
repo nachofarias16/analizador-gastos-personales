@@ -1,6 +1,7 @@
 from datetime import date
 from pathlib import Path
 import sys
+import time
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -15,6 +16,7 @@ from app import components as ui
 from app import db
 from app import ipc_sync
 from app import repository as repo
+from app import tincho
 
 
 st.set_page_config(
@@ -200,15 +202,79 @@ def main() -> None:
     meses_disp = repo.get_meses_disponibles(usuario_id)
     mes_actual = meses_disp[0] if meses_disp else date.today().replace(day=1)
     ingreso_ref = repo.get_ultimo_ingreso_mensual(usuario_id)
+    tope_hormiga_actual = (
+        ingreso_ref * (hormiga_guardada / 100.0) if ingreso_ref > 0 else 25000.0
+    )
     cats_activas = repo.get_categorias(solo_activas=True)
     mps_activos = repo.get_medios_pago(solo_activos=True)
+
+    # Puente invisible para los botones interactivos de Tincho (Sí / No gasto hormiga).
+    pending_tincho = st.session_state.get("tincho_pending_check")
+    if pending_tincho:
+        with st.container():
+            st.markdown('<span class="tincho-hidden-anchor"></span>', unsafe_allow_html=True)
+            b_si, b_no = st.columns(2)
+            if b_si.button("TINCHO_ACT_SI", key=f"tn_si_{pending_tincho['id']}"):
+                st.session_state.pop("tincho_pending_check", None)
+                st.session_state["tincho_toast"] = {
+                    "id": int(time.time() * 1000),
+                    "mood": "happy",
+                    "badge": "Gasto necesario",
+                    "text": "¡Bárbaro! Si era necesario no pasa nada, tu racha sigue intacta.",
+                }
+                st.session_state["sound_event"] = "success"
+                st.rerun()
+            if b_no.button("TINCHO_ACT_NO", key=f"tn_no_{pending_tincho['id']}"):
+                chk = st.session_state.pop("tincho_pending_check", None)
+                if chk:
+                    repo.marcar_gasto_innecesario(int(chk["gasto_id"]), True)
+                    n_3d = repo.count_innecesarios_ventana_3d(usuario_id, chk["fecha"])
+                    ev_id = int(time.time() * 1000)
+                    if n_3d >= 3:
+                        st.session_state["streak_stage_event"] = {
+                            "id": ev_id,
+                            "type": "lost",
+                            "dias": 0,
+                            "nivel": "Sin racha activa",
+                            "outer": "#64748B",
+                            "inner": "#94A3B8",
+                            "glow": "rgba(100,116,139,0.22)",
+                            "text": "Se apagó la llama… juntaste 3 gastos innecesarios en 3 días. No pasa nada, mañana la volvemos a prender.",
+                        }
+                        st.session_state["streak_tracker"] = {
+                            "usuario_id": usuario_id,
+                            "tier_rank": 0,
+                            "dias": 0,
+                        }
+                    elif n_3d == 2:
+                        st.session_state["tincho_toast"] = {
+                            "id": ev_id,
+                            "mood": "angry",
+                            "badge": "2 / 3 en 3 días",
+                            "text": "¡Ojo! Ya van 2 gastos innecesarios en los últimos 3 días. Uno más y perdés la racha.",
+                        }
+                    else:
+                        restantes = max(3 - n_3d, 1)
+                        st.session_state["tincho_toast"] = {
+                            "id": ev_id,
+                            "mood": "worried",
+                            "badge": f"{n_3d} / 3 en 3 días",
+                            "text": f"Anotado. Llevás {n_3d} gasto innecesario en los últimos 3 días — te quedan {restantes} más antes de perder la racha.",
+                        }
+                st.rerun()
 
     # Modales de acción rápida.
     dialog_abierto = False
     if st.session_state.get("abrir_nuevo_gasto"):
         st.session_state["abrir_nuevo_gasto"] = False
         dialog_abierto = True
-        ui.render_nuevo_gasto_dialog(usuario_id, cats_activas, mps_activos, repo)
+        ui.render_nuevo_gasto_dialog(
+            usuario_id,
+            cats_activas,
+            mps_activos,
+            repo,
+            tope_hormiga=tope_hormiga_actual,
+        )
 
     if st.session_state.get("abrir_nuevo_ingreso"):
         st.session_state["abrir_nuevo_ingreso"] = False
@@ -240,6 +306,7 @@ def main() -> None:
         dialog_abierto = True
         ui.render_cambiar_clave_dialog(usuario_id, repo)
 
+    tour_renderizado = False
     if modo == "Inicio":
         proy_df = repo.get_proyeccion_fin_de_mes(usuario_id, mes_actual)
         rachas_df = repo.get_rachas(usuario_id, min_f, max_f)
@@ -342,15 +409,48 @@ def main() -> None:
 
         if not rachas_df.empty:
             r = rachas_df.iloc[0]
+            cur_dias = int(r["racha_actual_dias"])
+            cur_in3 = int(r["innecesarios_ultimos_3d"]) if "innecesarios_ultimos_3d" in r else 0
             ui.render_streak_card(
-                racha_actual=int(r["racha_actual_dias"]),
+                racha_actual=cur_dias,
                 mejor_racha=int(r["mejor_racha_dias"]),
                 inicio_mejor=r["inicio_mejor_racha"],
                 fin_mejor=r["fin_mejor_racha"],
                 ultimo_prescindible=r["ultimo_gasto_prescindible"],
+                innecesarios_3d=cur_in3,
             )
         else:
-            ui.render_streak_card(0, 0)
+            cur_dias = 0
+            ui.render_streak_card(0, 0, innecesarios_3d=0)
+
+        # Detecta subida de nivel de racha para disparar celebración estilo Duolingo con Tincho.
+        cur_tier = ui.streak_tier_info(cur_dias)
+        prev_tracker = st.session_state.get("streak_tracker")
+        if prev_tracker and prev_tracker.get("usuario_id") == usuario_id:
+            if (
+                cur_tier["rank"] > int(prev_tracker.get("tier_rank", 0))
+                and int(st.session_state.get("tour_stage", 0)) == 0
+                and not st.session_state.get("tincho_pending_check")
+                and not st.session_state.get("streak_stage_event")
+            ):
+                st.session_state["streak_stage_event"] = {
+                    "id": int(time.time() * 1000),
+                    "type": "level_up",
+                    "dias": cur_dias,
+                    "nivel": cur_tier["nivel"],
+                    "outer": cur_tier["outer"],
+                    "inner": cur_tier["inner"],
+                    "glow": cur_tier["glow"],
+                    "text": (
+                        f"¡Bien ahí! Alcanzaste {cur_dias} {'día' if cur_dias == 1 else 'días'} "
+                        f"y subiste a {cur_tier['nivel']}. ¡A seguir cuidando esa llama!"
+                    ),
+                }
+        st.session_state["streak_tracker"] = {
+            "usuario_id": usuario_id,
+            "tier_rank": cur_tier["rank"],
+            "dias": cur_dias,
+        }
 
         col_movs, col_lim = st.columns([0.62, 0.38])
         with col_movs:
@@ -420,6 +520,7 @@ def main() -> None:
                 run_id=int(st.session_state.get("tour_run_id", 1)),
                 ultimo_gasto_info=ultimo_info,
             )
+            tour_renderizado = True
             if tour_stage == 3:
                 st.session_state["tour_stage"] = 0
 
@@ -822,6 +923,48 @@ def main() -> None:
                         cid, activa_actual = cat_toggle_map[cat_sel]
                         repo.toggle_categoria(cid, not activa_actual)
                         st.rerun()
+
+    # Despachador unificado de Tincho y celebraciones de racha (sin solaparse con modales ni tour).
+    sonidos_mute = bool(st.session_state.get("sonidos_silenciados", False))
+    if not dialog_abierto and not tour_renderizado:
+        stage_ev = st.session_state.pop("streak_stage_event", None)
+        if stage_ev:
+            st.session_state.pop("tincho_toast", None)
+            tincho.render_streak_stage_overlay(
+                event_type=stage_ev["type"],
+                racha_dias=stage_ev["dias"],
+                nivel_nombre=stage_ev["nivel"],
+                color_outer=stage_ev["outer"],
+                color_inner=stage_ev["inner"],
+                glow=stage_ev["glow"],
+                tincho_text=stage_ev["text"],
+                muted=sonidos_mute,
+                event_id=stage_ev["id"],
+            )
+        elif st.session_state.get("tincho_pending_check"):
+            chk = st.session_state["tincho_pending_check"]
+            tincho.render_tincho_toast(
+                text=f"Che, ese gasto de {ui.fmt_ars(chk['monto'])} ({chk['detalle']}) entra como gasto hormiga. ¿Era realmente necesario?",
+                mood="ask",
+                hide_ms=0,
+                muted=sonidos_mute,
+                badge=f"Hormiga · {ui.fmt_ars(chk['monto'])}",
+                actions=[
+                    {"label": "Sí, era necesario", "kind": "primary", "targetLabel": "TINCHO_ACT_SI"},
+                    {"label": "No, era evitable", "kind": "warn", "targetLabel": "TINCHO_ACT_NO"},
+                ],
+                event_id=chk["id"],
+            )
+        elif st.session_state.get("tincho_toast"):
+            toast = st.session_state.pop("tincho_toast")
+            tincho.render_tincho_toast(
+                text=toast["text"],
+                mood=toast.get("mood", "ask"),
+                hide_ms=8500,
+                muted=sonidos_mute,
+                badge=toast.get("badge"),
+                event_id=toast["id"],
+            )
 
 
 if __name__ == "__main__":

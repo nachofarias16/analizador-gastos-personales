@@ -74,6 +74,17 @@ def inject_global_styles() -> None:
                 margin-right: 7px;
                 vertical-align: middle;
             }
+            div[data-testid="stVerticalBlock"]:has(> div .tincho-hidden-anchor),
+            div[data-testid="stLayoutWrapper"]:has(.tincho-hidden-anchor) {
+                position: fixed !important;
+                left: -9999px !important;
+                top: -9999px !important;
+                width: 1px !important;
+                height: 1px !important;
+                overflow: hidden !important;
+                opacity: 0 !important;
+                pointer-events: none !important;
+            }
         </style>
         """,
         unsafe_allow_html=True,
@@ -388,9 +399,13 @@ def inject_spotlight_tour(
     run_id: int = 1,
     ultimo_gasto_info: dict | None = None,
 ) -> None:
+    from app.tincho import TINCHO_SVG, TINCHO_SVG_CSS
+
     nombre_js = json.dumps(usuario_nombre)
     ultimo_js = json.dumps(ultimo_gasto_info or None)
-    start_idx = max(0, min(6, int(start_step)))
+    tincho_svg_js = json.dumps(TINCHO_SVG, ensure_ascii=False).replace("</", "<\\/")
+    tincho_css_js = json.dumps(TINCHO_SVG_CSS, ensure_ascii=False).replace("</", "<\\/")
+    start_idx = max(0, min(7, int(start_step)))
     components.html(
         f"""
         <script>
@@ -429,7 +444,7 @@ def inject_spotlight_tour(
                 }},
                 {{
                     target: "fijos",
-                    eyebrow: "Paso 1 de 6 · Gastos fijos",
+                    eyebrow: "Paso 1 de 7 · Gastos fijos",
                     title: "Cargá tus compromisos fijos del mes",
                     body: "Mirá, acá podés ir cargando todos tus gastos fijos, como tu alquiler o lo que te suele venir de luz. ¿Por qué no probás agregar alguno ahora?",
                     cta: "+ Agregar un gasto fijo",
@@ -438,7 +453,7 @@ def inject_spotlight_tour(
                 }},
                 {{
                     target: "balance",
-                    eyebrow: "Paso 2 de 6 · Tu plata libre",
+                    eyebrow: "Paso 2 de 7 · Tu plata libre",
                     title: "Lo que te queda descontando tus fijos",
                     body: "Acá ves la plata que te queda disponible para llegar a fin de mes, ya descontando tus gastos fijos. Así sabés en un vistazo qué tan libre llegás al cierre.",
                     cta: "Siguiente  →",
@@ -447,7 +462,7 @@ def inject_spotlight_tour(
                 }},
                 {{
                     target: "ultimos",
-                    eyebrow: "Paso 3 de 6 · Gastos del día a día",
+                    eyebrow: "Paso 3 de 7 · Gastos del día a día",
                     title: "Registrá tus gastos no fijos",
                     body: "Acá vas cargando todos tus gastos que no son fijos: alguna salida, algún heladito o lo que sea. ¿Por qué no probás cargando tu última compra?",
                     cta: "+ Cargar mi última compra",
@@ -456,7 +471,7 @@ def inject_spotlight_tour(
                 }},
                 {{
                     target: "ultimo_item",
-                    eyebrow: "Paso 4 de 6 · Costo en tiempo",
+                    eyebrow: "Paso 4 de 7 · Costo en tiempo",
                     title: "Cada compra traducida a horas de trabajo",
                     body: paso4Body,
                     cta: "Siguiente  →",
@@ -465,7 +480,7 @@ def inject_spotlight_tour(
                 }},
                 {{
                     target: "racha",
-                    eyebrow: "Paso 5 de 6 · Tu racha",
+                    eyebrow: "Paso 5 de 7 · Tu racha",
                     title: "Prendé y hacé crecer tu llama",
                     body: "Cuando detectamos que mantenés controlados tus gastos hormiga e innecesarios, vas acumulando días en tu racha. Mirá cómo evoluciona la llama hasta su nivel máximo.",
                     cta: "Siguiente  →",
@@ -473,8 +488,18 @@ def inject_spotlight_tour(
                     altLabel: "Repetir llama"
                 }},
                 {{
+                    target: null,
+                    eyebrow: "Paso 6 de 7 · Tu compañero de racha",
+                    title: "Conocé a Tincho",
+                    body: "¿Cómo va? Soy Tincho y voy a estar asegurándome de que no tengas muchos gastos prescindibles. ¡A cuidar la racha!",
+                    subnote: "Cada vez que cargues un gasto hormiga te voy a preguntar si era necesario. Si juntás 3 innecesarios en 3 días, se apaga la llama.",
+                    cta: "¡Un gusto, Tincho!  →",
+                    action: "tincho_intro",
+                    altLabel: null
+                }},
+                {{
                     target: "nav_stats",
-                    eyebrow: "Paso 6 de 6 · Estadísticas",
+                    eyebrow: "Paso 7 de 7 · Estadísticas",
                     title: "Tu radiografía completa cuando quieras",
                     body: "En Estadísticas podés ver tus gastos ajustados por inflación oficial del INDEC, el peso real de tus gastos hormiga y en qué rubros se te va la plata.",
                     cta: "¡Listo, empezar!",
@@ -613,7 +638,26 @@ def inject_spotlight_tour(
                         color: #08120E;
                     }}
                     .pt-btn-pri:hover {{ background: #34D399; }}
-                `;
+                    .pt-tincho-stage {{
+                        display: flex;
+                        justify-content: center;
+                        margin: 2px 0 12px 0;
+                    }}
+                    .pt-tincho-stage .tn-svg {{
+                        width: 146px;
+                        height: auto;
+                    }}
+                    .pt-subnote {{
+                        font-size: 0.79rem;
+                        color: #8E95A0;
+                        background: #121518;
+                        border: 1px solid #242930;
+                        border-radius: 8px;
+                        padding: 8px 10px;
+                        margin: -6px 0 14px 0;
+                        line-height: 1.45;
+                    }}
+                ` + {tincho_css_js};
             doc.head.appendChild(st);
 
             // Cierra cualquier popover abierto (como el menú de usuario) al iniciar el tour.
@@ -631,9 +675,11 @@ def inject_spotlight_tour(
                 <div class="pt-ring" id="pt-ring"></div>
                 <div class="pt-card" id="pt-card">
                     <div class="pt-dots" id="pt-dots"></div>
+                    <div class="pt-tincho-stage" id="pt-tincho-stage" style="display:none;">${{{tincho_svg_js}}}</div>
                     <div class="pt-eyebrow" id="pt-eyebrow"></div>
                     <div class="pt-title" id="pt-title"></div>
                     <div class="pt-body" id="pt-body"></div>
+                    <div class="pt-subnote" id="pt-subnote" style="display:none;"></div>
                     <div class="pt-actions">
                         <button class="pt-btn pt-btn-ghost" id="pt-skip" data-tour-btn="1">Omitir</button>
                         <div class="pt-btn-group">
@@ -653,9 +699,12 @@ def inject_spotlight_tour(
             const elRing = root.querySelector("#pt-ring");
             const elCard = root.querySelector("#pt-card");
             const elDots = root.querySelector("#pt-dots");
+            const elTinchoStage = root.querySelector("#pt-tincho-stage");
+            const elTinchoSvg = elTinchoStage ? elTinchoStage.querySelector(".tn-svg") : null;
             const elEyebrow = root.querySelector("#pt-eyebrow");
             const elTitle = root.querySelector("#pt-title");
             const elBody = root.querySelector("#pt-body");
+            const elSubnote = root.querySelector("#pt-subnote");
             const btnPrev = root.querySelector("#pt-prev");
             const btnAlt = root.querySelector("#pt-alt");
             const btnNext = root.querySelector("#pt-next");
@@ -884,14 +933,94 @@ def inject_spotlight_tour(
                 elCard.style.left = `${{cardLeft}}px`;
             }}
 
+            let tinchoRunToken = 0;
+
+            function stopTinchoIntro() {{
+                tinchoRunToken += 1;
+                if (elTinchoSvg) {{
+                    elTinchoSvg.classList.remove("talking");
+                    elTinchoSvg.dataset.mouth = "closed";
+                }}
+            }}
+
+            function tinchoSpeakBlip() {{
+                if (win.__platappAudio && typeof win.__platappAudio.isMuted === "function" && win.__platappAudio.isMuted()) {{
+                    return;
+                }}
+                try {{
+                    const AC = win.AudioContext || win.webkitAudioContext;
+                    win.__tinchoCtx = win.__tinchoCtx || new AC();
+                    const c = win.__tinchoCtx;
+                    if (c.state === "suspended") c.resume().catch(() => {{}});
+                    const escala = [392, 440, 523.25, 587.33, 659.25, 783.99];
+                    const f = escala[Math.floor(Math.random() * escala.length)] * 1.18;
+                    const t = c.currentTime;
+                    const o = c.createOscillator(), g = c.createGain();
+                    o.type = "sine";
+                    o.frequency.setValueAtTime(f, t);
+                    o.frequency.exponentialRampToValueAtTime(f * 1.04, t + 0.085);
+                    g.gain.setValueAtTime(0.0001, t);
+                    g.gain.exponentialRampToValueAtTime(0.030, t + 0.014);
+                    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.105);
+                    o.connect(g).connect(c.destination);
+                    o.start(t);
+                    o.stop(t + 0.115);
+                }} catch (_) {{}}
+            }}
+
+            async function runTinchoIntro(fullText) {{
+                const token = ++tinchoRunToken;
+                if (!elTinchoSvg) return;
+                elTinchoSvg.dataset.mood = "happy";
+                elTinchoSvg.dataset.mouth = "closed";
+                elBody.textContent = "";
+                await new Promise(r => setTimeout(r, 180));
+                if (token !== tinchoRunToken) return;
+                elTinchoSvg.classList.add("talking");
+                let open = false, n = 0;
+                for (const ch of fullText) {{
+                    if (token !== tinchoRunToken) return;
+                    elBody.textContent += ch;
+                    if (/\\s/.test(ch)) {{
+                        open = false;
+                    }} else {{
+                        open = !open;
+                        if (n++ % 2 === 0) tinchoSpeakBlip();
+                    }}
+                    elTinchoSvg.dataset.mouth = open ? "open" : "closed";
+                    await new Promise(r => setTimeout(r, /[.,!?¿¡]/.test(ch) ? 185 : 34));
+                }}
+                if (token !== tinchoRunToken) return;
+                elTinchoSvg.dataset.mouth = "closed";
+                elTinchoSvg.classList.remove("talking");
+            }}
+
             function renderStep() {{
                 stopFlameDemo(true);
+                stopTinchoIntro();
                 const step = steps[idx];
                 elEyebrow.textContent = step.eyebrow;
                 elTitle.textContent = step.title;
-                elBody.textContent = step.body;
                 btnNext.textContent = step.cta;
                 btnPrev.style.display = idx === 0 ? "none" : "inline-block";
+
+                if (elTinchoStage) {{
+                    elTinchoStage.style.display = step.action === "tincho_intro" ? "flex" : "none";
+                }}
+                if (elSubnote) {{
+                    if (step.subnote) {{
+                        elSubnote.textContent = step.subnote;
+                        elSubnote.style.display = "block";
+                    }} else {{
+                        elSubnote.style.display = "none";
+                    }}
+                }}
+
+                if (step.action === "tincho_intro") {{
+                    elBody.textContent = "";
+                }} else {{
+                    elBody.textContent = step.body;
+                }}
 
                 if (step.altLabel) {{
                     btnAlt.textContent = step.altLabel;
@@ -913,11 +1042,14 @@ def inject_spotlight_tour(
 
                 if (step.action === "flame_demo") {{
                     setTimeout(runFlameDemo, 300);
+                }} else if (step.action === "tincho_intro") {{
+                    runTinchoIntro(step.body);
                 }}
             }}
 
             function closeTour(markDismissed) {{
                 stopFlameDemo(true);
+                stopTinchoIntro();
                 if (markDismissed) {{
                     win.sessionStorage.setItem("platapp_tour_dismissed_run", runId);
                 }}
@@ -1125,8 +1257,9 @@ def render_movimientos_feed(df: pd.DataFrame) -> None:
 def _streak_tier(dias: int) -> dict:
     if dias <= 0:
         return {
+            "rank": 0,
             "nivel": "Sin racha activa",
-            "mensaje": "Cada día sin gastos prescindibles prende tu llama.",
+            "mensaje": "Evitá juntar 3 gastos innecesarios en 3 días para prender tu llama.",
             "outer": "#64748B",
             "inner": "#94A3B8",
             "glow": "rgba(100,116,139,0.16)",
@@ -1137,8 +1270,9 @@ def _streak_tier(dias: int) -> dict:
         }
     if dias < 3:
         return {
+            "rank": 1,
             "nivel": "Chispa inicial",
-            "mensaje": "Ya arrancaste. Seguí evitando compras prescindibles para agrandar la llama.",
+            "mensaje": "Ya arrancaste. Cuidá tus gastos hormiga evitables para agrandar la llama.",
             "outer": "#F59E0B",
             "inner": "#FDE68A",
             "glow": "rgba(245,158,11,0.22)",
@@ -1149,6 +1283,7 @@ def _streak_tier(dias: int) -> dict:
         }
     if dias < 7:
         return {
+            "rank": 2,
             "nivel": "Llama en marcha",
             "mensaje": "Buen ritmo cuidando tus gastos evitables.",
             "outer": "#F97316",
@@ -1161,8 +1296,9 @@ def _streak_tier(dias: int) -> dict:
         }
     if dias < 14:
         return {
+            "rank": 3,
             "nivel": "Racha semanal",
-            "mensaje": "Más de una semana firme sin gastos prescindibles.",
+            "mensaje": "Más de una semana firme cuidando tu racha.",
             "outer": "#EF4444",
             "inner": "#FECACA",
             "glow": "rgba(239,68,68,0.28)",
@@ -1173,6 +1309,7 @@ def _streak_tier(dias: int) -> dict:
         }
     if dias < 30:
         return {
+            "rank": 4,
             "nivel": "Racha avanzada",
             "mensaje": "Más de dos semanas cuidando tu plata al máximo.",
             "outer": "#06B6D4",
@@ -1184,8 +1321,9 @@ def _streak_tier(dias: int) -> dict:
             "base": 14,
         }
     return {
+        "rank": 5,
         "nivel": "Llama violeta (1 mes+)",
-        "mensaje": "Nivel máximo alcanzado: un mes o más sin gastos prescindibles.",
+        "mensaje": "Nivel máximo alcanzado: un mes o más manteniendo a raya tus gastos innecesarios.",
         "outer": "#9333EA",
         "inner": "#F5D0FE",
         "glow": "rgba(147,51,234,0.38)",
@@ -1194,6 +1332,10 @@ def _streak_tier(dias: int) -> dict:
         "next_label": "Nivel máximo desbloqueado",
         "base": 30,
     }
+
+
+def streak_tier_info(dias: int) -> dict:
+    return _streak_tier(dias)
 
 
 def _flame_svg(size: int, outer: str, inner: str, glow: str) -> str:
@@ -1219,6 +1361,7 @@ def render_streak_card(
     fin_mejor=None,
     ultimo_prescindible=None,
     highlight: bool = False,
+    innecesarios_3d: int = 0,
 ) -> None:
     tier = _streak_tier(racha_actual)
     svg = _flame_svg(tier["size"], tier["outer"], tier["inner"], tier["glow"])
@@ -1228,6 +1371,15 @@ def render_streak_card(
     record_str = f"{mejor_racha} días"
     if inicio_mejor and fin_mejor:
         record_str += f" ({inicio_mejor} al {fin_mejor})"
+
+    n3 = max(0, int(innecesarios_3d))
+    if n3 == 0:
+        aviso_3d_color = "#34D399"
+    elif n3 == 1:
+        aviso_3d_color = "#F59E0B"
+    else:
+        aviso_3d_color = "#F87171"
+    aviso_3d = f"Innecesarios (3d): <strong class='mono' style='color:{aviso_3d_color};'>{min(n3, 3)}/3</strong>"
 
     borde = "1.5px solid #10B981" if highlight else "1px solid #242930"
     html = f"""
@@ -1252,7 +1404,7 @@ def render_streak_card(
                     {racha_actual} {'día' if racha_actual == 1 else 'días'}
                 </span>
                 <span style="font-size: 1rem; font-weight: 600; color: #D1D5DB;">
-                    sin gastos prescindibles
+                    cuidando tu racha
                 </span>
                 <span data-racha-badge="1" style="
                     background: {tier['glow']};
@@ -1271,9 +1423,9 @@ def render_streak_card(
             <div style="background: #242930; border-radius: 999px; height: 6px; overflow: hidden; margin-bottom: 7px;">
                 <div data-racha-bar="1" style="width: {progreso}%; height: 100%; background: {tier['outer']}; border-radius: 999px; transition: width 0.55s cubic-bezier(0.22,1,0.36,1), background-color 0.52s ease;"></div>
             </div>
-            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size: 0.78rem; color: #8E95A0;">
+            <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size: 0.78rem; color: #8E95A0;">
                 <span>{tier['next_label']}</span>
-                <span>Mejor racha: <strong class="mono" style="color:#E5E7EB;">{record_str}</strong></span>
+                <span>{aviso_3d} · Mejor: <strong class="mono" style="color:#E5E7EB;">{record_str}</strong></span>
             </div>
         </div>
     </div>
@@ -1533,7 +1685,13 @@ def render_cambiar_clave_dialog(usuario_id: int, repo) -> None:
 
 
 @st.dialog("Nuevo gasto", width="small")
-def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_activos: pd.DataFrame, repo) -> None:
+def render_nuevo_gasto_dialog(
+    usuario_id: int,
+    cats_activas: pd.DataFrame,
+    mps_activos: pd.DataFrame,
+    repo,
+    tope_hormiga: float = 25000.0,
+) -> None:
     g_cat_map = {r["nombre"]: int(r["id"]) for _, r in cats_activas.iterrows()}
     g_mp_map = {r["nombre"]: int(r["id"]) for _, r in mps_activos.iterrows()}
 
@@ -1549,10 +1707,18 @@ def render_nuevo_gasto_dialog(usuario_id: int, cats_activas: pd.DataFrame, mps_a
         if g_monto is None:
             st.error("Ingresá un monto válido mayor a 0.")
         else:
-            repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
+            gasto_id = repo.insert_gasto(usuario_id, g_cat_map[g_cat], g_mp_map[g_mp], g_monto, g_fecha, g_desc)
             st.session_state["sound_event"] = "success"
             if st.session_state.get("tour_stage") in (1, 2):
                 st.session_state["tour_stage"] = 3
+            elif tope_hormiga > 0 and g_monto <= tope_hormiga:
+                st.session_state["tincho_pending_check"] = {
+                    "id": int(time.time() * 1000),
+                    "gasto_id": int(gasto_id),
+                    "monto": float(g_monto),
+                    "fecha": g_fecha,
+                    "detalle": g_desc.strip() or g_cat,
+                }
             st.rerun()
 
 
